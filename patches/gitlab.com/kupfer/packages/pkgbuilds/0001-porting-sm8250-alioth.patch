@@ -1,6 +1,6 @@
-From 4882d7978e5f897b869bf10b5f60e6689365cbe4 Mon Sep 17 00:00:00 2001
+From 2e5f15c32a80d4f35d89b31a8d534a9508b6745c Mon Sep 17 00:00:00 2001
 From: Vae555 <132368644+Vae555@users.noreply.github.com>
-Date: Tue, 8 Sep 2026 13:49:02 +0000
+Date: Thu, 10 Dec 2026 13:21:22 +0000
 Subject: [PATCH] porting sm8250 alioth
 
 ---
@@ -23,8 +23,8 @@ Subject: [PATCH] porting sm8250 alioth
  linux/sm8250/extra_config                     |   1 +
  linux/sm8250/linux.install                    |   1 +
  linux/sm8250/linux.preset                     |   1 +
- repos.yml                                     |   1 +
- 20 files changed, 365 insertions(+)
+ repos.yml                                     |   4 +
+ 20 files changed, 368 insertions(+)
  create mode 100644 device/device-sm8250-xiaomi-alioth/.gitignore
  create mode 100644 device/device-sm8250-xiaomi-alioth/PKGBUILD
  create mode 100644 device/device-sm8250-xiaomi-alioth/autologin.conf
@@ -536,17 +536,20 @@ index 0000000..ba140cc
 +../../common/linux/linux.preset
 \ No newline at end of file
 diff --git a/repos.yml b/repos.yml
-index e82b2ce..0120a5c 100644
+index e82b2ce..2f32720 100644
 --- a/repos.yml
 +++ b/repos.yml
-@@ -21,6 +21,7 @@ repos:
-   linux:
+@@ -33,6 +33,10 @@ repos:
+   gnome_mobile:
      options:
        SigLevel: Never
-+      Server : https://github.com/Vae555/kupfer-alioth-builds/releases/latest/download
-   main:
-     options:
-       SigLevel: Never
++  vae555:
++    options:
++      SigLevel: Never
++    remote_url: https://raw.githubusercontent.com/Vae555/ArchlinuxArm-Prebuilts/main/$arch
+ base_distros:
+   x86_64:
+     remote_url: https://geo.mirror.pkgbuild.com/$repo/os/$arch
 -- 
-2.55.0
+2.56.0
 
