@@ -1,27 +1,27 @@
-From 2d1f0d2cfd7b41f23fbf54468d5d28a43d6aa343 Mon Sep 17 00:00:00 2001
+From e902bdcf03367c811bae4664d6c806cde494926e Mon Sep 17 00:00:00 2001
 From: Vae555 <132368644+Vae555@users.noreply.github.com>
-Date: Mon, 7 Sep 2026 08:40:08 +0000
+Date: Tue, 22 Dec 2026 07:51:01 +0000
 Subject: [PATCH] Added POCO F3 dts, panel and touchscreen drivers
 
 ---
  arch/arm64/boot/dts/qcom/Makefile             |    1 +
- .../boot/dts/qcom/sm8250-xiaomi-alioth.dts    | 1414 +++++++++++++++++
+ .../boot/dts/qcom/sm8250-xiaomi-alioth.dts    | 1346 +++++++++++++++++
  drivers/gpu/drm/panel/Kconfig                 |   10 +
  drivers/gpu/drm/panel/Makefile                |    1 +
- .../gpu/drm/panel/panel-samsung-ams667xx01.c  |  522 ++++++
+ .../gpu/drm/panel/panel-samsung-ams667xx01.c  |  522 +++++++
  drivers/input/touchscreen/Kconfig             |   13 +
  drivers/input/touchscreen/Makefile            |    1 +
  drivers/input/touchscreen/ft8756.c            |  635 ++++++++
- 8 files changed, 2597 insertions(+)
+ 8 files changed, 2529 insertions(+)
  create mode 100644 arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dts
  create mode 100644 drivers/gpu/drm/panel/panel-samsung-ams667xx01.c
  create mode 100644 drivers/input/touchscreen/ft8756.c
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
-index e2aff0b3be628..bdd7913bf6ae6 100644
+index 119a6c64f..5a31d8996 100644
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
-@@ -368,6 +368,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-elish-csot.dtb
+@@ -376,6 +376,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-elish-csot.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-enuma.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-pipa-csot.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-pipa-tianma.dtb
@@ -31,10 +31,10 @@ index e2aff0b3be628..bdd7913bf6ae6 100644
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8350-mtp.dtb
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dts b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dts
 new file mode 100644
-index 0000000000000..08713fa31514b
+index 000000000..685f8fdd6
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dts
-@@ -0,0 +1,1414 @@
+@@ -0,0 +1,1346 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 +/*
 + * Copyright (c) 2025 Vitalii Skorkin <nikroks@mainlining.org>
@@ -91,8 +91,6 @@ index 0000000000000..08713fa31514b
 +		energy-full-design-microwatt-hours = <17500000>;
 +		voltage-min-design-microvolt = <3400000>;
 +		voltage-max-design-microvolt = <4460000>;
-+		constant-charge-current-max-microamp = <6000000>;
-+		charge-term-current-microamp = <220000>;
 +	};
 +
 +	gpio_keys: gpio-keys {
@@ -409,7 +407,7 @@ index 0000000000000..08713fa31514b
 +		};
 +
 +		vreg_l2c_1p3: ldo2 {
-+			regulator-name = "vreg_l2c_1p3";
++			regulator-name = "vreg_l2c_1p8";
 +			regulator-min-microvolt = <1200000>;
 +			regulator-max-microvolt = <1304000>;
 +			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
@@ -460,7 +458,7 @@ index 0000000000000..08713fa31514b
 +		};
 +
 +		vreg_l10c_3p0: ldo10 {
-+			regulator-name = "vreg_l10c_3p0";
++			regulator-name = "vreg_l10c_303";
 +			regulator-min-microvolt = <3000000>;
 +			regulator-max-microvolt = <3312000>;
 +			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
@@ -523,15 +521,6 @@ index 0000000000000..08713fa31514b
 +				data-lanes = <0 1 2 3>;
 +				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 +				remote-endpoint = <&cam_imx355_ep>;
-+			};
-+		};
-+
-+		port@4 {
-+			csiphy4_ep: endpoint {
-+				clock-lanes = <7>;
-+				data-lanes = <0 1>;
-+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
-+				remote-endpoint = <&cam_s5k3t2_ep>;
 +			};
 +		};
 +	};
@@ -666,11 +655,11 @@ index 0000000000000..08713fa31514b
 +		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
 +		assigned-clock-rates = <19200000>;
 +
-+		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
++		reset-gpios = <&tlmm 78 GPIO_ACTIVE_HIGH>;
 +
-+		dovdd-supply = <&vreg_l5c_1p8>;
-+		avdd-supply = <&vreg_l3p>;
-+		dvdd-supply = <&vreg_l3c_1p2>;
++		vio-supply = <&vreg_l5c_1p8>;
++		vana-supply = <&vreg_l3p>;
++		vdig-supply = <&vreg_l3c_1p2>;
 +
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&cam_imx355_default>;
@@ -697,37 +686,6 @@ index 0000000000000..08713fa31514b
 +		reg = <0x51>;
 +		vcc-supply = <&vreg_l5c_1p8>;
 +		read-only;
-+	};
-+
-+	s5k3t2@10 {
-+		compatible = "samsung,s5k3t2";
-+		reg = <0x10>;
-+
-+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
-+		clock-names = "mclk";
-+		clock-frequency = <19200000>;
-+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
-+		assigned-clock-rates = <19200000>;
-+
-+		reset-gpios = <&tlmm 109 GPIO_ACTIVE_HIGH>;
-+
-+		vio-supply = <&vreg_l5c_1p8>;
-+		vana-supply = <&vreg_l5p>;
-+		vdig-supply = <&vreg_l1p>;
-+
-+		pinctrl-names = "default";
-+		pinctrl-0 = <&cam_s5k3t2_default>;
-+
-+		orientation = <0>;
-+		rotation = <270>;
-+
-+		port {
-+			cam_s5k3t2_ep: endpoint {
-+				data-lanes = <1 2>;
-+				link-frequencies = /bits/ 64 <720000000>;
-+				remote-endpoint = <&csiphy4_ep>;
-+			};
-+		};
 +	};
 +};
 +
@@ -852,11 +810,6 @@ index 0000000000000..08713fa31514b
 +		sound-name-prefix = "LCV";
 +		#sound-dai-cells = <1>;
 +	};
-+};
-+
-+&i2c11 {
-+	status = "okay";
-+	/* AW8697 haptic motor at 0x5a (no mainline driver yet) */
 +};
 +
 +&i2c15 {
@@ -1121,11 +1074,6 @@ index 0000000000000..08713fa31514b
 +	};
 +};
 +
-+&pon {
-+	mode-bootloader = <0x2>;
-+	mode-recovery = <0x1>;
-+};
-+
 +&pon_pwrkey {
 +	status = "okay";
 +};
@@ -1278,7 +1226,7 @@ index 0000000000000..08713fa31514b
 +	};
 +
 +	sde_dsi_active: sde_dsi_active-state {
-+		pins = "gpio12", "gpio50";
++		pins = "gpio12";
 +		function = "gpio";
 +		drive-strength = <8>;
 +		bias-disable;
@@ -1286,7 +1234,7 @@ index 0000000000000..08713fa31514b
 +	};
 +
 +	sde_dsi_sleep: sde-dsi-sleep-state {
-+		pins = "gpio12", "gpio50";
++		pins = "gpio12";
 +		function = "gpio";
 +		drive-strength = <2>;
 +		bias-pull-down;
@@ -1367,22 +1315,6 @@ index 0000000000000..08713fa31514b
 +			bias-disable;
 +		};
 +	};
-+
-+	cam_s5k3t2_default: cam-s5k3t2-default-state {
-+		rst-pins {
-+			pins = "gpio109";
-+			function = "gpio";
-+			drive-strength = <2>;
-+			bias-disable;
-+		};
-+
-+		mclk3-pins {
-+			pins = "gpio97";
-+			function = "cam_mclk";
-+			drive-strength = <2>;
-+			bias-disable;
-+		};
-+	};
 +};
 +
 +&uart6 {
@@ -1451,10 +1383,10 @@ index 0000000000000..08713fa31514b
 +};
 \ No newline at end of file
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index ed0514f324c9a..48b64ea22b1f4 100644
+index a550338f4..d436bef30 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -849,6 +849,16 @@ config DRM_PANEL_SAMSUNG_AMS639RQ08
+@@ -923,6 +923,16 @@ config DRM_PANEL_SAMSUNG_AMS639RQ08
  	  Say Y or M here if you want to enable support for the
  	  Samsung AMS639RQ08 FHD Plus (2340x1080@60Hz) CMD mode panel.
  
@@ -1472,11 +1404,11 @@ index ed0514f324c9a..48b64ea22b1f4 100644
  	tristate "Samsung AMS427AP24 panel with S6E88A0 controller"
  	depends on GPIOLIB && OF && REGULATOR
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 058bdd4ee7a45..022ff7d0785e7 100644
+index fc0471597..d96667f2f 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -83,6 +83,7 @@ obj-$(CONFIG_DRM_PANEL_RENESAS_R69328) += panel-renesas-r69328.o
- obj-$(CONFIG_DRM_PANEL_RONBO_RB070D30) += panel-ronbo-rb070d30.o
+@@ -90,6 +90,7 @@ obj-$(CONFIG_DRM_PANEL_RONBO_RB070D30) += panel-ronbo-rb070d30.o
+ obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMB655X) += panel-samsung-amb655x.o
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS581VF01) += panel-samsung-ams581vf01.o
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS639RQ08) += panel-samsung-ams639rq08.o
 +obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS667XX01) += panel-samsung-ams667xx01.o
@@ -1485,7 +1417,7 @@ index 058bdd4ee7a45..022ff7d0785e7 100644
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_DB7430) += panel-samsung-db7430.o
 diff --git a/drivers/gpu/drm/panel/panel-samsung-ams667xx01.c b/drivers/gpu/drm/panel/panel-samsung-ams667xx01.c
 new file mode 100644
-index 0000000000000..014c8c351099e
+index 000000000..b838e3239
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-samsung-ams667xx01.c
 @@ -0,0 +1,522 @@
@@ -1743,7 +1675,8 @@ index 0000000000000..014c8c351099e
 +	.lanes = 4,
 +	.format = MIPI_DSI_FMT_RGB888,
 +	.mode_flags = MIPI_DSI_MODE_VIDEO_BURST | MIPI_DSI_CLOCK_NON_CONTINUOUS |
-+				MIPI_DSI_MODE_LPM,
++				MIPI_DSI_MODE_LPM |
++				MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT,
 +	.init_sequence = alioth_init_sequence,
 +	.dsc = &alioth_dsc_config,
 +};
@@ -1971,7 +1904,6 @@ index 0000000000000..014c8c351099e
 +	dsi->mode_flags = ctx->desc->mode_flags;
 +
 +	dsi->dsc = ctx->desc->dsc;
-+	dsi->dsc_slice_per_pkt = 2;
 +
 +	ret = devm_mipi_dsi_attach(dev, dsi);
 +	if (ret < 0) {
@@ -2012,10 +1944,10 @@ index 0000000000000..014c8c351099e
 +MODULE_DESCRIPTION("DRM driver for SAMSUNG AMS667XX01 dsi panel");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
-index 5c3415aafa40c..643d84d13279f 100644
+index 010e2ac5d..306be0da3 100644
 --- a/drivers/input/touchscreen/Kconfig
 +++ b/drivers/input/touchscreen/Kconfig
-@@ -998,6 +998,19 @@ config TOUCHSCREEN_MX25
+@@ -1009,6 +1009,19 @@ config TOUCHSCREEN_MX25
  	  To compile this driver as a module, choose M here: the
  	  module will be called fsl-imx25-tcq.
  
@@ -2036,7 +1968,7 @@ index 5c3415aafa40c..643d84d13279f 100644
  	tristate "Freescale MC13783 touchscreen input driver"
  	depends on MFD_MC13XXX
 diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
-index c6ce251231e04..f15d9de9e151d 100644
+index 25f6ec0dc..0ac9ae8ee 100644
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
 @@ -62,6 +62,7 @@ obj-$(CONFIG_TOUCHSCREEN_LPC32XX)	+= lpc32xx_ts.o
@@ -2049,7 +1981,7 @@ index c6ce251231e04..f15d9de9e151d 100644
  obj-$(CONFIG_TOUCHSCREEN_MIGOR)		+= migor_ts.o
 diff --git a/drivers/input/touchscreen/ft8756.c b/drivers/input/touchscreen/ft8756.c
 new file mode 100644
-index 0000000000000..a683343bce5fd
+index 000000000..a683343bc
 --- /dev/null
 +++ b/drivers/input/touchscreen/ft8756.c
 @@ -0,0 +1,635 @@
@@ -2690,5 +2622,5 @@ index 0000000000000..a683343bce5fd
 +MODULE_LICENSE("GPL");
 \ No newline at end of file
 -- 
-2.53.0
+2.56.0
 
