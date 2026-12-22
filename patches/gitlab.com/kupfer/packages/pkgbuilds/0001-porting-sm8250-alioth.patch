@@ -1,6 +1,6 @@
-From 08e85742b55334ce39e239ac0d8aba737da18ba6 Mon Sep 17 00:00:00 2001
+From 5037076e060694f5d0f92278036f8f347dfbd97e Mon Sep 17 00:00:00 2001
 From: Vae555 <132368644+Vae555@users.noreply.github.com>
-Date: Tue, 22 Dec 2026 04:44:47 +0000
+Date: Tue, 22 Dec 2026 08:16:15 +0000
 Subject: [PATCH] porting sm8250 alioth
 
 ---
@@ -100,7 +100,7 @@ index 0000000..6cb6454
 +    "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/hexagonrpcd.confd"
 +    "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/modules-initfs"
 +    "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/deviceinfo"
-+    "https://gitlab.postmarketos.org/postmarketOS/pmaports/-/raw/${_pmos_commit}/device/community/soc-qcom/51-qcom.conf"
++    "https://gitlab.nura.eco/nura/pmaports/-/raw/${_pmos_commit}/device/community/soc-qcom/51-qcom.conf"
 +    plasmalogin.lst
 +    hexagonrpcd.lst
 +    bootmac-bt.lst
@@ -296,7 +296,7 @@ index 0000000..c0a9d41
 \ No newline at end of file
 diff --git a/linux/sm8250/PKGBUILD b/linux/sm8250/PKGBUILD
 new file mode 100644
-index 0000000..43fd586
+index 0000000..fde7618
 --- /dev/null
 +++ b/linux/sm8250/PKGBUILD
 @@ -0,0 +1,210 @@
@@ -309,7 +309,7 @@ index 0000000..43fd586
 +_arches=specific
 +arch=(aarch64)
 +license=(GPL2)
-+url=https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux
++url=https://gitlab.nura.eco/soc/qualcomm-sm8250/linux
 +makedepends=(
 +    xmlto
 +    docbook-xsl
@@ -326,7 +326,7 @@ index 0000000..43fd586
 +source=(
 +    "linux-${_commit}.tar.gz::${url}/-/archive/${_commit}/linux-${_commit}.tar.gz"
 +    "sm8250.config::https://github.com/nasaarmas/pmaports-alioth/raw/${_config_commit}/linux-postmarketos-qcom-sm8250-alioth/config-postmarketos-qcom-sm8250-alioth.aarch64"
-+    "0001-Added-POCO-F3-dts-panel-and-touchscreen-drivers.patch::https://raw.githubusercontent.com/Vae555/kupfer-alioth-builds/refs/heads/main/patches/gitlab.postmarketos.org/soc/qualcomm-sm8250/linux/0001-Added-POCO-F3-dts-panel-and-touchscreen-drivers.patch"
++    "0001-Added-POCO-F3-dts-panel-and-touchscreen-drivers.patch"
 +    60-linux.hook
 +    90-linux.hook
 +    extra_config
@@ -536,7 +536,7 @@ index 0000000..ba140cc
 +../../common/linux/linux.preset
 \ No newline at end of file
 diff --git a/repos.yml b/repos.yml
-index e65db36..a9e8b46 100644
+index e82b2ce..2f32720 100644
 --- a/repos.yml
 +++ b/repos.yml
 @@ -33,6 +33,10 @@ repos:
