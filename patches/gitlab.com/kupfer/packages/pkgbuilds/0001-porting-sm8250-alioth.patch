@@ -1,6 +1,6 @@
-From 2e5f15c32a80d4f35d89b31a8d534a9508b6745c Mon Sep 17 00:00:00 2001
+From 08e85742b55334ce39e239ac0d8aba737da18ba6 Mon Sep 17 00:00:00 2001
 From: Vae555 <132368644+Vae555@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 13:21:22 +0000
+Date: Tue, 22 Dec 2026 04:44:47 +0000
 Subject: [PATCH] porting sm8250 alioth
 
 ---
@@ -237,19 +237,19 @@ index 0000000..c32b546
 \ No newline at end of file
 diff --git a/firmware/sm8250-xiaomi-alioth/PKGBUILD b/firmware/sm8250-xiaomi-alioth/PKGBUILD
 new file mode 100644
-index 0000000..3db8075
+index 0000000..34c06b6
 --- /dev/null
 +++ b/firmware/sm8250-xiaomi-alioth/PKGBUILD
 @@ -0,0 +1,27 @@
 +_mode=cross
 +pkgname=firmware-sm8250-xiaomi-alioth
-+pkgver=0.1
++pkgver=0.2
 +pkgrel=0
 +_arches=specific
 +arch=(aarch64)
 +license=(custom:Proprietary)
 +options=(!strip)
-+_commit=95dfcdf6b154c00af3e093db82015cda90f4299a
++_commit=5963d96e235b821c3bec3c9fb3ff1ac942a3bbdd
 +source=(
 +    "https://github.com/N1kroks/firmware-xiaomi-alioth/archive/${_commit}.tar.gz"
 +)
@@ -296,7 +296,7 @@ index 0000000..c0a9d41
 \ No newline at end of file
 diff --git a/linux/sm8250/PKGBUILD b/linux/sm8250/PKGBUILD
 new file mode 100644
-index 0000000..aac6768
+index 0000000..43fd586
 --- /dev/null
 +++ b/linux/sm8250/PKGBUILD
 @@ -0,0 +1,210 @@
@@ -304,7 +304,7 @@ index 0000000..aac6768
 +_kernelname=sm8250
 +pkgbase="linux-$_kernelname"
 +_desc="Mainline kernel fork for SM8250"
-+pkgver=7.2.0dev
++pkgver=7.3.0dev
 +pkgrel=0
 +_arches=specific
 +arch=(aarch64)
@@ -321,7 +321,7 @@ index 0000000..aac6768
 +    python
 +)
 +options=(!strip)
-+_commit=71f4068cb254730bcf334cde9bdd6ca183e4fcd0
++_commit=d984cb33081aba3bdbc88404b7899bad1b863d2b
 +_config_commit="fef537b30e81c05cd226ca6b13ca3c888c361240"
 +source=(
 +    "linux-${_commit}.tar.gz::${url}/-/archive/${_commit}/linux-${_commit}.tar.gz"
@@ -536,7 +536,7 @@ index 0000000..ba140cc
 +../../common/linux/linux.preset
 \ No newline at end of file
 diff --git a/repos.yml b/repos.yml
-index e82b2ce..2f32720 100644
+index e65db36..a9e8b46 100644
 --- a/repos.yml
 +++ b/repos.yml
 @@ -33,6 +33,10 @@ repos:
