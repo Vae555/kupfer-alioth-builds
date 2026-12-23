@@ -3,13 +3,30 @@ name: Build Kupfer Image
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
 
+    env:
+      PREBUILTS_REPOSITORY: ${{ vars.PREBUILTS_REPOSITORY || format('{0}/ArchlinuxArm-Prebuilts', github.repository_owner) }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check prebuilt publishing configuration
+        id: prebuilts
+        env:
+          PREBUILTS_TOKEN: ${{ secrets.PREBUILTS_TOKEN }}
+        run: |
+          if [ -n "$PREBUILTS_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Prepare dependencies
         run: |
@@ -20,6 +37,8 @@ jobs:
         run: |
           git clone -b prawn/chroot_wrapper https://gitlab.com/kupfer/kupferbootstrap.git
           cd kupferbootstrap
+          git fetch origin c43310a968fd001d1c368536f6cc34fc5e0f9a0f
+          git checkout c43310a968fd001d1c368536f6cc34fc5e0f9a0f
           python3 -m venv venv
           source venv/bin/activate
           python3 -m pip install --upgrade pip
@@ -44,6 +63,17 @@ jobs:
             patch -Np1 < "$patch_file"
           done
 
+          mkdir -p linux/sm8250
+          cp "$GITHUB_WORKSPACE"/patches/gitlab.nura.eco/soc/qualcomm-sm8250/linux/*.patch linux/sm8250/
+
+          REPO_NAME=$(echo "${PREBUILTS_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
+          if [ "$PREBUILTS_REPOSITORY" != "Vae555/ArchlinuxArm-Prebuilts" ] && \
+             curl -fsI --max-time 15 "https://raw.githubusercontent.com/${PREBUILTS_REPOSITORY}/main/aarch64/${REPO_NAME}.db" >/dev/null; then
+            sed -i -e "s/^  vae555:/  ${REPO_NAME}:/" \
+                   -e "s#raw.githubusercontent.com/Vae555/ArchlinuxArm-Prebuilts/#raw.githubusercontent.com/${PREBUILTS_REPOSITORY}/#" repos.yml
+            echo "Using prebuilt repository ${PREBUILTS_REPOSITORY} (${REPO_NAME}.db)"
+          fi
+
       - name: Generate SSH key for kupfer
         run: |
           mkdir -p ~/.ssh
@@ -56,16 +86,20 @@ jobs:
           kupferbootstrap image build
 
       - name: Checkout Prebuilt Repository
+        if: steps.prebuilts.outputs.enabled == 'true'
         uses: actions/checkout@v4
         with:
-          repository: Vae555/ArchlinuxArm-Prebuilts
+          repository: ${{ env.PREBUILTS_REPOSITORY }}
           ref: main
           token: ${{ secrets.PREBUILTS_TOKEN }}
           path: prebuilts
 
       - name: Publish Packages
+        if: steps.prebuilts.outputs.enabled == 'true'
         run: |
+          REPO_NAME=$(echo "${PREBUILTS_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
           DEST="$GITHUB_WORKSPACE/prebuilts/aarch64"
+          mkdir -p "$DEST"
           LINUX="/home/runner/.cache/kupfer/packages/aarch64/linux"
           DEVICE="/home/runner/.cache/kupfer/packages/aarch64/device"
           FIRMWARE="/home/runner/.cache/kupfer/packages/aarch64/firmware"
@@ -77,11 +111,11 @@ jobs:
           cp "$FIRMWARE"/firmware-sm8250-xiaomi-alioth*.pkg.tar.* "$DEST"/
           sudo apt-get update && sudo apt-get install -y pacman-package-manager libarchive-tools
           cd "$DEST"
-          repo-add vae555.db.tar.gz *.pkg.tar.*
-          cp -L vae555.db vae555.db.tmp
-          mv -f vae555.db.tmp vae555.db
-          cp -L vae555.files vae555.files.tmp
-          mv -f vae555.files.tmp vae555.files
+          repo-add "${REPO_NAME}.db.tar.gz" *.pkg.tar.*
+          cp -L "${REPO_NAME}.db" "${REPO_NAME}.db.tmp"
+          mv -f "${REPO_NAME}.db.tmp" "${REPO_NAME}.db"
+          cp -L "${REPO_NAME}.files" "${REPO_NAME}.files.tmp"
+          mv -f "${REPO_NAME}.files.tmp" "${REPO_NAME}.files"
           cd "$GITHUB_WORKSPACE/prebuilts"
           git config commit.gpgsign false
           git config user.name "github-actions[bot]"
