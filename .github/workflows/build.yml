@@ -11,7 +11,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
 
     env:
-      PREBUILTS_REPOSITORY: ${{ vars.PREBUILTS_REPOSITORY || format('{0}/ArchlinuxArm-Prebuilts', github.repository_owner) }}
+      REPO_NAME: ${{ vars.REPO_NAME || github.repository_owner }}
+      REMOTE_URL: ${{ vars.REMOTE_URL || format('https://raw.githubusercontent.com/{0}/ArchlinuxArm-Prebuilts/main/$arch', github.repository_owner) }}
 
     steps:
       - name: Checkout repository
@@ -22,6 +23,7 @@ jobs:
         env:
           PREBUILTS_TOKEN: ${{ secrets.PREBUILTS_TOKEN }}
         run: |
+          echo "REPO_NAME=${REPO_NAME,,}" >> "$GITHUB_ENV"
           if [ -n "$PREBUILTS_TOKEN" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
@@ -31,14 +33,15 @@ jobs:
       - name: Prepare dependencies
         run: |
           sudo apt update
-          sudo apt install -y python3 python3-pip python3-venv git xz-utils util-linux e2fsprogs patch
+          sudo apt install -y python3 python3-pip python3-venv git xz-utils util-linux e2fsprogs
 
       - name: Install kupferbootstrap
+        env:
+          KUPFERBOOTSTRAP_COMMIT: c43310a968fd001d1c368536f6cc34fc5e0f9a0f
         run: |
           git clone -b prawn/chroot_wrapper https://gitlab.com/kupfer/kupferbootstrap.git
           cd kupferbootstrap
-          git fetch origin c43310a968fd001d1c368536f6cc34fc5e0f9a0f
-          git checkout c43310a968fd001d1c368536f6cc34fc5e0f9a0f
+          git fetch origin "$KUPFERBOOTSTRAP_COMMIT" && git checkout "$KUPFERBOOTSTRAP_COMMIT"
           python3 -m venv venv
           source venv/bin/activate
           python3 -m pip install --upgrade pip
@@ -55,23 +58,19 @@ jobs:
           source venv/bin/activate
           kupferbootstrap packages update
 
-      - name: Apply patches to PKGBUILDs
+      - name: Install alioth PKGBUILDs
         run: |
           cd /home/runner/.cache/kupfer/pkgbuilds
-          for patch_file in "$GITHUB_WORKSPACE"/patches/gitlab.com/kupfer/packages/pkgbuilds/*.patch; do
-            echo "Applying $patch_file"
-            patch -Np1 < "$patch_file"
-          done
+          cp -a "$GITHUB_WORKSPACE"/patches/gitlab.com/kupfer/packages/pkgbuilds/. .
 
-          mkdir -p linux/sm8250
-          cp "$GITHUB_WORKSPACE"/patches/gitlab.nura.eco/soc/qualcomm-sm8250/linux/*.patch linux/sm8250/
-
-          REPO_NAME=$(echo "${PREBUILTS_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
-          if [ "$PREBUILTS_REPOSITORY" != "Vae555/ArchlinuxArm-Prebuilts" ] && \
-             curl -fsI --max-time 15 "https://raw.githubusercontent.com/${PREBUILTS_REPOSITORY}/main/aarch64/${REPO_NAME}.db" >/dev/null; then
-            sed -i -e "s/^  vae555:/  ${REPO_NAME}:/" \
-                   -e "s#raw.githubusercontent.com/Vae555/ArchlinuxArm-Prebuilts/#raw.githubusercontent.com/${PREBUILTS_REPOSITORY}/#" repos.yml
-            echo "Using prebuilt repository ${PREBUILTS_REPOSITORY} (${REPO_NAME}.db)"
+          if curl -fsI --max-time 15 "${REMOTE_URL//\$arch/aarch64}/${REPO_NAME}.db" >/dev/null; then
+            sed -i "/^base_distros:/i\\
+            ${REPO_NAME}:\\
+              options:\\
+                SigLevel: Never\\
+              remote_url: ${REMOTE_URL}" repos.yml
+            grep -Fqx "  ${REPO_NAME}:" repos.yml
+            echo "Using prebuilt repository ${REMOTE_URL} (${REPO_NAME}.db)"
           fi
 
       - name: Generate SSH key for kupfer
@@ -89,7 +88,7 @@ jobs:
         if: steps.prebuilts.outputs.enabled == 'true'
         uses: actions/checkout@v4
         with:
-          repository: ${{ env.PREBUILTS_REPOSITORY }}
+          repository: ${{ github.repository_owner }}/ArchlinuxArm-Prebuilts
           ref: main
           token: ${{ secrets.PREBUILTS_TOKEN }}
           path: prebuilts
@@ -97,7 +96,6 @@ jobs:
       - name: Publish Packages
         if: steps.prebuilts.outputs.enabled == 'true'
         run: |
-          REPO_NAME=$(echo "${PREBUILTS_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
           DEST="$GITHUB_WORKSPACE/prebuilts/aarch64"
           mkdir -p "$DEST"
           LINUX="/home/runner/.cache/kupfer/packages/aarch64/linux"

@@ -1,0 +1,27 @@
+_mode=cross
+pkgname=firmware-sm8250-xiaomi-alioth
+pkgver=0.2
+pkgrel=0
+_arches=specific
+arch=(aarch64)
+license=(custom:Proprietary)
+options=(!strip)
+_commit=5963d96e235b821c3bec3c9fb3ff1ac942a3bbdd
+source=(
+    "https://github.com/N1kroks/firmware-xiaomi-alioth/archive/${_commit}.tar.gz"
+)
+sha256sums=(
+    SKIP
+)
+builddir="firmware-xiaomi-alioth-${_commit}"
+
+build() {
+    cd "$srcdir"/"$builddir"
+    mkdir usr/lib
+    mv lib/* usr/lib
+    rmdir lib
+}
+
+package() {
+    cp -avf "$srcdir"/"$builddir"/* "$pkgdir"/
+}
