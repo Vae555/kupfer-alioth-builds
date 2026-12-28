@@ -2,7 +2,7 @@ _mode=cross
 _nodeps=true
 pkgname=device-sm8250-xiaomi-alioth
 pkgver=0.1
-pkgrel=0
+pkgrel=1
 _arches=specific
 arch=(aarch64)
 license=(MIT)
@@ -21,18 +21,20 @@ depends=(
     bootmac
     hexagonrpcd
     iio-sensor-proxy
+    libcamera-alioth
+    rtkit
 )
 _commit="fef537b30e81c05cd226ca6b13ca3c888c361240"
 _pmos_commit="bd4c139c4dca1ab5b3228adcf270d37b62db7f85"
 source=(
     "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/wifi-powersave.conf"
     "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/81-libssc-xiaomi-alioth.rules"
-    "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/alsa-ucm-conf/HiFi.conf"
-    "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/alsa-ucm-conf/alioth.conf"
     "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/hexagonrpcd.confd"
-    "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/modules-initfs"
     "https://github.com/nasaarmas/pmaports-alioth/raw/${_commit}/device-xiaomi-alioth/deviceinfo"
     "https://gitlab.nura.eco/nura/pmaports/-/raw/${_pmos_commit}/device/community/soc-qcom/51-qcom.conf"
+    modules-initfs
+    HiFi.conf
+    alioth.conf
     plasmalogin.lst
     hexagonrpcd.lst
     bootmac-bt.lst
@@ -41,8 +43,14 @@ source=(
     autologin.conf
     machine-info
     xiaomi-alioth.conf
+    bootmac-bluetooth.conf
+    90-bootmac-bluetooth.rules
+    rmtfs-alioth.conf
 )
 sha256sums=(
+    SKIP
+    SKIP
+    SKIP
     SKIP
     SKIP
     SKIP
@@ -72,6 +80,8 @@ package() {
     install -Dm644 "$srcdir"/51-qcom.conf "$pkgdir"/usr/share/wireplumber/wireplumber.conf.d/51-qcom.conf
     install -Dm644 "$srcdir"/hexagonrpcd.lst "$pkgdir"/etc/kupfer/systemd/hexagonrpcd.lst
     install -Dm644 "$srcdir"/bootmac-bt.lst "$pkgdir"/etc/kupfer/systemd/bootmac-bt.lst
+    install -Dm644 "$srcdir"/90-bootmac-bluetooth.rules "$pkgdir"/etc/udev/rules.d/90-bootmac-bluetooth.rules
+    install -Dm644 "$srcdir"/bootmac-bluetooth.conf "$pkgdir"/etc/systemd/system/bootmac-bluetooth.service.d/10-alioth.conf
     install -Dm644 "$srcdir"/sm8250.lst "$pkgdir"/etc/kupfer/systemd/sm8250.lst
     install -Dm644 "$srcdir"/plasmalogin.lst "$pkgdir"/etc/kupfer/systemd/plasmalogin.lst
     mkdir -p "$pkgdir"/etc/systemd/system
@@ -80,6 +90,7 @@ package() {
     install -Dm644 "$srcdir"/autologin.conf "$pkgdir"/etc/plasmalogin.conf.d/autologin.conf
     install -Dm644 "$srcdir"/xiaomi-alioth.conf "$pkgdir"/etc/kupfer/mkinitcpio.conf.d/xiaomi-alioth.conf
     install -Dm644 "$srcdir"/machine-info "$pkgdir"/etc/machine-info
+    install -Dm644 "$srcdir"/rmtfs-alioth.conf "$pkgdir"/etc/systemd/system/rmtfs.service.d/10-alioth.conf
 
     cp "$srcdir"/deviceinfo "$srcdir"/deviceinfo_
     sed -i 's/deviceinfo_kernel_cmdline=""/deviceinfo_kernel_cmdline="net.ifnames=0"/' "$srcdir/deviceinfo_"

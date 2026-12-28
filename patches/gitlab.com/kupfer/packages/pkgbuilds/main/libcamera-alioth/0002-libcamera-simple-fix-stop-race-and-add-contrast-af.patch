@@ -1,0 +1,1233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vae555 <132368644+Vae555@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:19:15 +0800
+Subject: [PATCH] libcamera: simple: fix stop assertion and add contrast autofocus
+
+Make all simple pipeline callbacks inert while devices are being stopped and
+cancel every pending request in queuedRequests_ during clearIncompleteRequests()
+to avoid the PipelineHandler::stop() queuedRequests_.empty() assertion when
+an application switches cameras with requests in flight.
+
+Add a SimpleAf helper that discovers the sensor ancillary lens through
+CameraLens, exposes the standard AF controls, and implements contrast-detect
+scanning over the VCM range with optional window metering and continuous
+tracking. Default to continuous AF so unmodified camera applications obtain
+usable focus. Wait for frame brightness to settle before starting each scan
+so auto-exposure convergence doesn't create false sharpness peaks.
+
+Average green over small blocks before computing the Laplacian so sensor noise
+in dim scenes doesn't hide the focus peak, validate the peak against the scan
+median, and bound retries in failed/flat scenes with exponential backoff and
+scene-change detection so the VCM doesn't hunt continuously.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index e26f438..1409016 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -7,6 +7,8 @@
+  */
+ 
+ #include <algorithm>
++#include <climits>
++#include <cmath>
+ #include <iterator>
+ #include <list>
+ #include <map>
+@@ -22,11 +24,13 @@
+ #include <vector>
+ 
+ #include <linux/media-bus-format.h>
++#include <linux/v4l2-controls.h>
+ 
+ #include <libcamera/base/log.h>
+ 
+ #include <libcamera/camera.h>
+ #include <libcamera/color_space.h>
++#include <libcamera/formats.h>
+ #include <libcamera/control_ids.h>
+ #include <libcamera/geometry.h>
+ #include <libcamera/pixel_format.h>
+@@ -34,6 +38,7 @@
+ 
+ #include "libcamera/internal/camera.h"
+ #include "libcamera/internal/camera_manager.h"
++#include "libcamera/internal/camera_lens.h"
+ #include "libcamera/internal/camera_sensor.h"
+ #include "libcamera/internal/camera_sensor_properties.h"
+ #include "libcamera/internal/converter.h"
+@@ -41,6 +46,7 @@
+ #include "libcamera/internal/device_enumerator.h"
+ #include "libcamera/internal/formats.h"
+ #include "libcamera/internal/global_configuration.h"
++#include "libcamera/internal/mapped_framebuffer.h"
+ #include "libcamera/internal/media_device.h"
+ #include "libcamera/internal/pipeline_handler.h"
+ #include "libcamera/internal/request.h"
+@@ -273,6 +279,954 @@ bool isRaw(const StreamConfiguration &cfg)
+ 	       libcamera::PixelFormatInfo::ColourEncodingRAW;
+ }
+ 
++/*
++ * Simple contrast-detect autofocus for pipelines with a VCM lens.
++ *
++ * The SimplePipelineHandler has no hardware AF statistics, so focus is
++ * evaluated on the processed output frames using a mean absolute Laplacian
++ * metric over the central part of the image (or the requested AF windows).
++ * A coarse scan over the lens range is followed by a finer scan around the
++ * best coarse position. In continuous mode the sharpness is monitored after
++ * focus and a new scan is triggered when it drops significantly.
++ */
++class SimpleAf
++{
++public:
++	explicit SimpleAf(CameraLens *lens);
++
++	bool isValid() const { return lens_ != nullptr; }
++	void addControls(ControlInfoMap::Map &map) const;
++	void configure(const StreamConfiguration *cfg);
++	void prepareStart();
++	void start();
++	void stop();
++	void processControls(const ControlList &controls);
++	void processFrame(FrameBuffer *buffer);
++	void fillMetadata(Request *request) const;
++
++private:
++	enum class Mode {
++		Manual = controls::AfModeManual,
++		Auto = controls::AfModeAuto,
++		Continuous = controls::AfModeContinuous,
++	};
++
++	enum class State {
++		Idle = controls::AfStateIdle,
++		Scanning = controls::AfStateScanning,
++		Focused = controls::AfStateFocused,
++		Failed = controls::AfStateFailed,
++	};
++
++	enum class Pause {
++		Running = controls::AfPauseStateRunning,
++		Pausing = controls::AfPauseStatePausing,
++		Paused = controls::AfPauseStatePaused,
++	};
++
++	enum class Range {
++		Normal = controls::AfRangeNormal,
++		Macro = controls::AfRangeMacro,
++		Full = controls::AfRangeFull,
++	};
++
++	enum class Speed {
++		Normal = controls::AfSpeedNormal,
++		Fast = controls::AfSpeedFast,
++	};
++
++	enum class Metering {
++		Auto = controls::AfMeteringAuto,
++		Windows = controls::AfMeteringWindows,
++	};
++
++	static constexpr float kDioptrePerCode = 1.0f / 200.0f;
++	static constexpr unsigned int kDefaultSettleFrames = 2;
++	static constexpr unsigned int kFastSettleFrames = 1;
++	static constexpr unsigned int kFocusBlockSize = 4;
++	static constexpr float kMinFocusMetric = 4.0f;
++	static constexpr float kMinFocusPeakRatio = 1.20f;
++	static constexpr float kTrackDropRatio = 0.60f;
++	static constexpr unsigned int kTrackTriggerFrames = 5;
++	static constexpr unsigned int kRetryFrames = 60;
++	static constexpr unsigned int kMaxRetryFrames = 600;
++	static constexpr unsigned int kMaxFailedScans = 3;
++	static constexpr unsigned int kSceneChangeFrames = 3;
++	static constexpr float kSceneMeanChangeRatio = 0.12f;
++	static constexpr float kMinSceneMeanChange = 1.0f;
++	static constexpr float kSceneMetricRiseRatio = 1.20f;
++	static constexpr unsigned int kStableScanFrames = 6;
++	static constexpr float kStableMeanTolerance = 0.0075f;
++	static constexpr float kMinMeanTolerance = 0.35f;
++
++	void computeRange();
++	void requestScan();
++	void beginScan();
++	void startNextScanPosition();
++	void startRefine();
++	void finishScan();
++	void cancelScan();
++	void applyPosition(int32_t pos, bool force = false);
++	void handlePause(int32_t pause);
++	int32_t dioptreToCode(float dioptres) const;
++	float codeToDioptre(int32_t code) const;
++	static bool supportsFormat(const PixelFormat &format);
++	float measure(FrameBuffer *buffer, float *mean = nullptr) const;
++	float measureRect(const uint8_t *data, unsigned int width,
++			  unsigned int height, unsigned int stride,
++			  const Rectangle &rect, float *mean = nullptr) const;
++	unsigned int settleFrames() const
++	{
++		return speed_ == Speed::Fast ? kFastSettleFrames : kDefaultSettleFrames;
++	}
++
++	CameraLens *lens_;
++	int32_t minPos_;
++	int32_t maxPos_;
++	int32_t curPos_;
++	bool lensWritten_;
++	bool lensErrorLogged_;
++
++	Mode mode_;
++	State state_;
++	Pause pauseState_;
++	Range range_;
++	Speed speed_;
++	Metering metering_;
++	std::vector<Rectangle> windows_;
++
++	bool streaming_;
++	bool starting_;
++	bool metricsEnabled_;
++	bool pendingScan_;
++	bool haveMean_;
++	float anchorMean_;
++	unsigned int stableCount_;
++	unsigned int width_;
++	unsigned int height_;
++	unsigned int stride_;
++	unsigned int bpp_;
++
++	std::vector<int32_t> scanPositions_;
++	std::vector<float> coarseMetrics_;
++	size_t scanIndex_;
++	bool refining_;
++	int32_t rangeLo_;
++	int32_t rangeHi_;
++	int32_t coarseStep_;
++	float bestMetric_;
++	float coarseBaseline_;
++	int32_t bestPos_;
++	float refMetric_;
++	unsigned int settleFrames_;
++	unsigned int lowCount_;
++	unsigned int framesSinceFocus_;
++	unsigned int failedScans_;
++	unsigned int sceneChangeCount_;
++	bool failedBaselineValid_;
++};
++
++SimpleAf::SimpleAf(CameraLens *lens)
++	: lens_(lens), minPos_(0), maxPos_(0), curPos_(0),
++	  lensWritten_(false), lensErrorLogged_(false),
++	  mode_(Mode::Continuous), state_(State::Idle),
++	  pauseState_(Pause::Running), range_(Range::Normal),
++	  speed_(Speed::Normal), metering_(Metering::Auto),
++	  streaming_(false), starting_(false), metricsEnabled_(false),
++	  pendingScan_(false), haveMean_(false), anchorMean_(0.0f),
++	  stableCount_(0), width_(0), height_(0), stride_(0), bpp_(0),
++	  scanIndex_(0), refining_(false), rangeLo_(0), rangeHi_(0),
++	  coarseStep_(0), bestMetric_(-1.0f), coarseBaseline_(0.0f),
++	  bestPos_(0), refMetric_(0.0f),
++	  settleFrames_(0), lowCount_(0), framesSinceFocus_(0),
++	  failedScans_(0), sceneChangeCount_(0), failedBaselineValid_(false)
++{
++	if (!lens_)
++		return;
++
++	const ControlInfoMap &controls = lens_->controls();
++	auto it = controls.find(V4L2_CID_FOCUS_ABSOLUTE);
++	if (it == controls.end()) {
++		lens_ = nullptr;
++		return;
++	}
++
++	minPos_ = it->second.min().get<int32_t>();
++	maxPos_ = it->second.max().get<int32_t>();
++	if (maxPos_ <= minPos_) {
++		lens_ = nullptr;
++		return;
++	}
++
++	curPos_ = minPos_;
++	bestPos_ = minPos_;
++}
++
++void SimpleAf::addControls(ControlInfoMap::Map &map) const
++{
++	map[&controls::AfMode] = ControlInfo(
++		controls::AfModeValues,
++		ControlValue(static_cast<int32_t>(Mode::Continuous)));
++	map[&controls::AfRange] = ControlInfo(controls::AfRangeValues);
++	map[&controls::AfSpeed] = ControlInfo(controls::AfSpeedValues);
++	map[&controls::AfMetering] = ControlInfo(controls::AfMeteringValues);
++	map[&controls::AfWindows] = ControlInfo(
++		Rectangle{}, Rectangle(65535, 65535, 65535, 65535),
++		Span<const Rectangle, 1>{ { Rectangle{} } });
++	map[&controls::AfTrigger] = ControlInfo(controls::AfTriggerValues);
++	map[&controls::AfPause] = ControlInfo(controls::AfPauseValues);
++	map[&controls::LensPosition] = ControlInfo(
++		0.0f, maxPos_ * kDioptrePerCode, 0.0f);
++}
++
++bool SimpleAf::supportsFormat(const PixelFormat &format)
++{
++	return format == formats::RGB888 || format == formats::BGR888 ||
++	       format == formats::XRGB8888 || format == formats::ARGB8888 ||
++	       format == formats::XBGR8888 || format == formats::ABGR8888;
++}
++
++void SimpleAf::configure(const StreamConfiguration *cfg)
++{
++	metricsEnabled_ = false;
++
++	if (!lens_ || !cfg)
++		return;
++
++	if (!supportsFormat(cfg->pixelFormat))
++		return;
++
++	bpp_ = cfg->pixelFormat == formats::RGB888 ||
++		       cfg->pixelFormat == formats::BGR888
++		       ? 3
++		       : 4;
++
++	if (cfg->size.width <= 4 || cfg->size.height <= 4 ||
++	    cfg->stride < cfg->size.width * bpp_)
++		return;
++
++	width_ = cfg->size.width;
++	height_ = cfg->size.height;
++	stride_ = cfg->stride;
++	metricsEnabled_ = true;
++}
++
++void SimpleAf::prepareStart()
++{
++	if (!lens_)
++		return;
++
++	mode_ = Mode::Continuous;
++	state_ = State::Idle;
++	pauseState_ = Pause::Running;
++	range_ = Range::Normal;
++	speed_ = Speed::Normal;
++	metering_ = Metering::Auto;
++	windows_.clear();
++
++	streaming_ = false;
++	starting_ = true;
++	curPos_ = minPos_;
++	lensWritten_ = false;
++	lensErrorLogged_ = false;
++	pendingScan_ = false;
++	haveMean_ = false;
++	anchorMean_ = 0.0f;
++	stableCount_ = 0;
++
++	scanPositions_.clear();
++	scanIndex_ = 0;
++	refining_ = false;
++	settleFrames_ = 0;
++	bestMetric_ = -1.0f;
++	coarseBaseline_ = 0.0f;
++	bestPos_ = minPos_;
++	refMetric_ = 0.0f;
++	lowCount_ = 0;
++	framesSinceFocus_ = 0;
++	failedScans_ = 0;
++	sceneChangeCount_ = 0;
++	failedBaselineValid_ = false;
++}
++
++void SimpleAf::start()
++{
++	if (!lens_)
++		return;
++
++	streaming_ = true;
++	starting_ = false;
++
++	if (mode_ == Mode::Continuous && pauseState_ == Pause::Running &&
++	    state_ == State::Idle)
++		requestScan();
++}
++
++void SimpleAf::stop()
++{
++	streaming_ = false;
++	starting_ = false;
++	scanPositions_.clear();
++	scanIndex_ = 0;
++	refining_ = false;
++	settleFrames_ = 0;
++	pendingScan_ = false;
++	haveMean_ = false;
++	stableCount_ = 0;
++	framesSinceFocus_ = 0;
++	failedScans_ = 0;
++	sceneChangeCount_ = 0;
++	failedBaselineValid_ = false;
++	state_ = State::Idle;
++}
++
++void SimpleAf::computeRange()
++{
++	switch (range_) {
++	case Range::Macro:
++		rangeLo_ = minPos_ + static_cast<int32_t>(std::lround((maxPos_ - minPos_) * 0.55f));
++		rangeHi_ = maxPos_;
++		break;
++	case Range::Full:
++		rangeLo_ = minPos_;
++		rangeHi_ = maxPos_;
++		break;
++	case Range::Normal:
++	default:
++		rangeLo_ = minPos_;
++		rangeHi_ = minPos_ + static_cast<int32_t>(std::lround((maxPos_ - minPos_) * 0.85f));
++		break;
++	}
++
++	if (rangeHi_ <= rangeLo_)
++		rangeHi_ = maxPos_;
++
++	int32_t span = rangeHi_ - rangeLo_;
++	/* Aim for roughly fourteen coarse positions. */
++	coarseStep_ = std::max(8, static_cast<int32_t>(std::lround(span / 13.0f / 8.0f)) * 8);
++	if (coarseStep_ < 1)
++		coarseStep_ = 1;
++}
++
++void SimpleAf::requestScan()
++{
++	if (!lens_ || !metricsEnabled_) {
++		pendingScan_ = false;
++		state_ = State::Failed;
++		return;
++	}
++
++	scanPositions_.clear();
++	scanIndex_ = 0;
++	refining_ = false;
++	settleFrames_ = 0;
++	coarseMetrics_.clear();
++	pendingScan_ = true;
++	haveMean_ = false;
++	anchorMean_ = 0.0f;
++	stableCount_ = 0;
++	bestMetric_ = -1.0f;
++	coarseBaseline_ = 0.0f;
++	bestPos_ = minPos_;
++	failedBaselineValid_ = false;
++	state_ = State::Scanning;
++}
++
++void SimpleAf::beginScan()
++{
++	pendingScan_ = false;
++	if (!lens_ || !metricsEnabled_) {
++		state_ = State::Failed;
++		return;
++	}
++
++	computeRange();
++	scanPositions_.clear();
++	coarseMetrics_.clear();
++	for (int32_t pos = rangeLo_; pos <= rangeHi_; pos += coarseStep_) {
++		scanPositions_.push_back(pos);
++		if (pos > rangeHi_ - coarseStep_)
++			break;
++	}
++	if (scanPositions_.empty() || scanPositions_.back() != rangeHi_)
++		scanPositions_.push_back(rangeHi_);
++
++	scanIndex_ = 0;
++	refining_ = false;
++	bestMetric_ = -1.0f;
++	bestPos_ = rangeLo_;
++	lowCount_ = 0;
++	framesSinceFocus_ = 0;
++	sceneChangeCount_ = 0;
++	state_ = State::Scanning;
++
++	LOG(SimplePipeline, Info)
++		<< "AF scan start: range " << rangeLo_ << ".." << rangeHi_
++		<< " step " << coarseStep_;
++
++	startNextScanPosition();
++}
++
++void SimpleAf::startNextScanPosition()
++{
++	if (scanIndex_ >= scanPositions_.size()) {
++		if (!refining_) {
++			startRefine();
++			return;
++		}
++		finishScan();
++		return;
++	}
++
++	int32_t pos = scanPositions_[scanIndex_];
++	bool moved = !lensWritten_ || pos != curPos_;
++	applyPosition(pos);
++
++	if (moved)
++		settleFrames_ = settleFrames();
++	else if (scanIndex_ == 0)
++		settleFrames_ = 1;
++	else
++		settleFrames_ = 0;
++}
++
++void SimpleAf::startRefine()
++{
++	refining_ = true;
++
++	/*
++	 * Reject flat or noisy scenes where the coarse scan has no distinct
++	 * sharpness peak. The baseline is the median coarse metric so a single
++	 * noise outlier doesn't skew it.
++	 */
++	if (!coarseMetrics_.empty()) {
++		std::vector<float> sorted = coarseMetrics_;
++		std::sort(sorted.begin(), sorted.end());
++		coarseBaseline_ = sorted[(sorted.size() - 1) / 2];
++	}
++
++	int32_t lo = std::clamp(bestPos_ - coarseStep_, rangeLo_, rangeHi_);
++	int32_t hi = std::clamp(bestPos_ + coarseStep_, rangeLo_, rangeHi_);
++	int32_t step = std::max<int32_t>(1, coarseStep_ / 4);
++
++	scanPositions_.clear();
++	for (int32_t pos = lo; pos <= hi; pos += step) {
++		scanPositions_.push_back(pos);
++		if (pos > hi - step)
++			break;
++	}
++	if (scanPositions_.empty() || scanPositions_.back() != hi)
++		scanPositions_.push_back(hi);
++
++	scanIndex_ = 0;
++
++	LOG(SimplePipeline, Info)
++		<< "AF scan refine around " << bestPos_ << " (metric "
++		<< bestMetric_ << "): " << lo << ".." << hi
++		<< " step " << step;
++
++	startNextScanPosition();
++}
++
++void SimpleAf::finishScan()
++{
++	applyPosition(bestPos_);
++	settleFrames_ = settleFrames();
++	refMetric_ = bestMetric_;
++	lowCount_ = 0;
++	framesSinceFocus_ = 0;
++
++	float threshold = std::max(kMinFocusMetric,
++				   coarseBaseline_ * kMinFocusPeakRatio);
++	state_ = bestMetric_ >= threshold ? State::Focused : State::Failed;
++	if (state_ == State::Focused)
++		failedScans_ = 0;
++	else
++		failedScans_++;
++	sceneChangeCount_ = 0;
++
++	if (pauseState_ == Pause::Pausing)
++		pauseState_ = Pause::Paused;
++
++	LOG(SimplePipeline, Info)
++		<< "AF scan complete: position " << bestPos_
++		<< " metric " << bestMetric_
++		<< " baseline " << coarseBaseline_
++		<< " state " << (state_ == State::Focused ? "focused" : "failed");
++}
++
++void SimpleAf::cancelScan()
++{
++	scanPositions_.clear();
++	scanIndex_ = 0;
++	refining_ = false;
++	settleFrames_ = 0;
++	pendingScan_ = false;
++	haveMean_ = false;
++	stableCount_ = 0;
++	sceneChangeCount_ = 0;
++}
++
++void SimpleAf::applyPosition(int32_t pos, bool force)
++{
++	if (!lens_)
++		return;
++
++	pos = std::clamp(pos, minPos_, maxPos_);
++	if (!force && lensWritten_ && pos == curPos_)
++		return;
++
++	int ret = lens_->setFocusPosition(pos);
++	if (ret < 0) {
++		if (!lensErrorLogged_) {
++			LOG(SimplePipeline, Error)
++				<< "Failed to set lens focus position " << pos
++				<< ": " << strerror(-ret);
++			lensErrorLogged_ = true;
++		}
++	} else {
++		lensErrorLogged_ = false;
++	}
++
++	curPos_ = pos;
++	lensWritten_ = true;
++}
++
++int32_t SimpleAf::dioptreToCode(float dioptres) const
++{
++	int32_t code = static_cast<int32_t>(std::lround(dioptres / kDioptrePerCode));
++	return std::clamp(code, minPos_, maxPos_);
++}
++
++float SimpleAf::codeToDioptre(int32_t code) const
++{
++	return code * kDioptrePerCode;
++}
++
++void SimpleAf::handlePause(int32_t pause)
++{
++	switch (pause) {
++	case controls::AfPauseImmediate:
++		if (pauseState_ == Pause::Paused)
++			break;
++		if (state_ == State::Scanning) {
++			cancelScan();
++			state_ = bestMetric_ >= kMinFocusMetric ? State::Focused
++							       : State::Failed;
++		}
++		pauseState_ = Pause::Paused;
++		break;
++	case controls::AfPauseDeferred:
++		if (state_ == State::Scanning)
++			pauseState_ = Pause::Pausing;
++		else
++			pauseState_ = Pause::Paused;
++		break;
++	case controls::AfPauseResume:
++		if (pauseState_ != Pause::Running) {
++			pauseState_ = Pause::Running;
++			/* Restart continuous AF after a pause. */
++			failedScans_ = 0;
++			sceneChangeCount_ = 0;
++			requestScan();
++		}
++		break;
++	}
++}
++
++void SimpleAf::processControls(const ControlList &controls)
++{
++	if (!lens_)
++		return;
++
++	bool rangeChanged = false;
++	bool meteringChanged = false;
++
++	auto range = controls.get(controls::AfRange);
++	if (range && *range != static_cast<int32_t>(range_)) {
++		range_ = static_cast<Range>(*range);
++		rangeChanged = true;
++	}
++
++	auto speed = controls.get(controls::AfSpeed);
++	if (speed) {
++		speed_ = static_cast<Speed>(*speed);
++	}
++
++	auto metering = controls.get(controls::AfMetering);
++	if (metering && *metering != static_cast<int32_t>(metering_)) {
++		metering_ = static_cast<Metering>(*metering);
++		meteringChanged = true;
++	}
++
++	auto windows = controls.get(controls::AfWindows);
++	if (windows) {
++		std::vector<Rectangle> newWindows;
++		for (const Rectangle &rect : *windows) {
++			if (rect.width > 0 && rect.height > 0)
++				newWindows.push_back(rect);
++		}
++		if (newWindows != windows_) {
++			windows_ = std::move(newWindows);
++			meteringChanged = true;
++		}
++	}
++
++	auto mode = controls.get(controls::AfMode);
++	auto lensPos = controls.get(controls::LensPosition);
++	auto trigger = controls.get(controls::AfTrigger);
++	auto pause = controls.get(controls::AfPause);
++
++	bool modeChanged = mode && *mode != static_cast<int32_t>(mode_);
++	if (modeChanged) {
++		Mode newMode = static_cast<Mode>(*mode);
++
++		cancelScan();
++		mode_ = newMode;
++		state_ = State::Idle;
++		pauseState_ = Pause::Running;
++		lowCount_ = 0;
++		framesSinceFocus_ = 0;
++		failedScans_ = 0;
++		sceneChangeCount_ = 0;
++
++		/*
++		 * When the camera is started in manual mode, move the lens to
++		 * the requested position even if no LensPosition control is
++		 * present in the start controls (defaulting to infinity). A
++		 * later switch to manual only moves the lens if an explicit
++		 * LensPosition is provided.
++		 */
++		if (mode_ == Mode::Manual && !lensPos && starting_) {
++			curPos_ = minPos_;
++			lensWritten_ = false;
++			applyPosition(minPos_);
++		}
++	}
++
++	switch (mode_) {
++	case Mode::Manual:
++		cancelScan();
++		state_ = State::Idle;
++		if (lensPos)
++			applyPosition(dioptreToCode(*lensPos), true);
++		else if (starting_ && !lensWritten_)
++			applyPosition(minPos_);
++		break;
++
++	case Mode::Auto:
++		if (trigger) {
++			if (*trigger == controls::AfTriggerStart) {
++				if (state_ != State::Scanning) {
++					failedScans_ = 0;
++					sceneChangeCount_ = 0;
++					requestScan();
++				}
++			} else if (*trigger == controls::AfTriggerCancel) {
++				if (state_ == State::Scanning) {
++					cancelScan();
++					state_ = State::Idle;
++				}
++			}
++		}
++		break;
++
++	case Mode::Continuous:
++		if (pause)
++			handlePause(*pause);
++
++		if (modeChanged && pauseState_ == Pause::Running)
++			requestScan();
++
++		if ((rangeChanged || meteringChanged) && streaming_ &&
++		    pauseState_ == Pause::Running &&
++		    (state_ == State::Scanning || state_ == State::Focused)) {
++			failedScans_ = 0;
++			sceneChangeCount_ = 0;
++			requestScan();
++		}
++		break;
++	}
++}
++
++float SimpleAf::measureRect(const uint8_t *data, unsigned int width,
++			    unsigned int height, unsigned int stride,
++			    const Rectangle &rect, float *mean) const
++{
++	unsigned int step = std::max(1u, std::min(width, height) / 180);
++	unsigned int block = std::clamp(step, 2u, kFocusBlockSize);
++	int half = block / 2;
++	int margin = static_cast<int>(step) + static_cast<int>(block);
++
++	int x0 = std::max<int>(rect.x, margin);
++	int y0 = std::max<int>(rect.y, margin);
++	int x1 = std::min<int>(rect.x + rect.width - 1,
++			       static_cast<int>(width) - 1 - margin);
++	int y1 = std::min<int>(rect.y + rect.height - 1,
++			       static_cast<int>(height) - 1 - margin);
++
++	if (x1 < x0 || y1 < y0)
++		return -1.0f;
++
++	/*
++	 * Average green over small blocks before computing the Laplacian.
++	 * Per-pixel Laplacians are dominated by high-gain sensor noise in dim
++	 * scenes, which makes the focus peak nearly indistinguishable from the
++	 * scan baseline. Block averaging suppresses pixel noise while retaining
++	 * the contrast information that changes with focus.
++	 */
++	auto blockSum = [&](int cx, int cy) {
++		int sum = 0;
++		const int startX = cx - half;
++		const int startY = cy - half;
++		for (int y = startY; y < startY + static_cast<int>(block); y++) {
++			const uint8_t *row = data + static_cast<size_t>(y) * stride;
++			for (int x = startX; x < startX + static_cast<int>(block); x++)
++				sum += row[static_cast<size_t>(x) * bpp_ + 1];
++		}
++		return sum;
++	};
++
++	double sum = 0.0;
++	double greenSum = 0.0;
++	uint64_t count = 0;
++	const int stepInt = static_cast<int>(step);
++	const double norm = static_cast<double>(block) * block;
++
++	for (int y = y0; y <= y1; y += stepInt) {
++		for (int x = x0; x <= x1; x += stepInt) {
++			int c = blockSum(x, y);
++			int left = blockSum(x - stepInt, y);
++			int right = blockSum(x + stepInt, y);
++			int up = blockSum(x, y - stepInt);
++			int down = blockSum(x, y + stepInt);
++			int lap = 4 * c - left - right - up - down;
++			sum += std::abs(lap) / norm;
++			greenSum += c / norm;
++			count++;
++		}
++	}
++
++	if (!count)
++		return -1.0f;
++
++	if (mean)
++		*mean = static_cast<float>(greenSum / count);
++
++	return static_cast<float>(sum / count);
++}
++
++float SimpleAf::measure(FrameBuffer *buffer, float *mean) const
++{
++	if (!metricsEnabled_)
++		return -1.0f;
++
++	MappedFrameBuffer map(buffer, MappedFrameBuffer::MapFlag::Read);
++	if (!map.isValid() || map.planes().empty())
++		return -1.0f;
++
++	const Span<uint8_t> &plane = map.planes()[0];
++	if (plane.size() < static_cast<size_t>(stride_) * height_)
++		return -1.0f;
++
++	const uint8_t *data = plane.data();
++
++	if (mean)
++		*mean = 0.0f;
++
++	if (metering_ == Metering::Windows && !windows_.empty()) {
++		double sum = 0.0;
++		double meanSum = 0.0;
++		unsigned int rects = 0;
++		for (const Rectangle &rect : windows_) {
++			float rectMean = 0.0f;
++			float metric = measureRect(data, width_, height_, stride_,
++						   rect, &rectMean);
++			if (metric >= 0.0f) {
++				sum += metric;
++				meanSum += rectMean;
++				rects++;
++			}
++		}
++		if (rects) {
++			if (mean)
++				*mean = static_cast<float>(meanSum / rects);
++			return static_cast<float>(sum / rects);
++		}
++	}
++
++	Rectangle central{
++		static_cast<int>(width_ * 15 / 100),
++		static_cast<int>(height_ * 15 / 100),
++		static_cast<unsigned int>(width_ * 70 / 100),
++		static_cast<unsigned int>(height_ * 70 / 100)
++	};
++	return measureRect(data, width_, height_, stride_, central, mean);
++}
++
++void SimpleAf::processFrame(FrameBuffer *buffer)
++{
++	if (!lens_ || !metricsEnabled_)
++		return;
++
++	if (buffer->metadata().status != FrameMetadata::FrameSuccess)
++		return;
++
++	if (settleFrames_ > 0) {
++		settleFrames_--;
++		return;
++	}
++
++	if (pendingScan_) {
++		float mean = 0.0f;
++		if (measure(buffer, &mean) < 0.0f)
++			return;
++
++		if (!haveMean_) {
++			haveMean_ = true;
++			anchorMean_ = mean;
++			stableCount_ = 0;
++			return;
++		}
++
++		float tolerance = std::max(kMinMeanTolerance,
++					   anchorMean_ * kStableMeanTolerance);
++		if (std::abs(mean - anchorMean_) <= tolerance) {
++			if (++stableCount_ >= kStableScanFrames) {
++				LOG(SimplePipeline, Debug)
++					<< "AF exposure settled: mean " << mean;
++				beginScan();
++			}
++		} else {
++			anchorMean_ = mean;
++			stableCount_ = 0;
++		}
++		return;
++	}
++
++	if (state_ == State::Scanning) {
++		float metric = measure(buffer);
++		if (metric < 0.0f)
++			metric = 0.0f;
++
++		LOG(SimplePipeline, Debug)
++			<< "AF " << (refining_ ? "refine" : "coarse")
++			<< " position " << curPos_ << " metric " << metric
++			<< " best " << bestPos_ << ":" << bestMetric_;
++
++		if (!refining_)
++			coarseMetrics_.push_back(metric);
++
++		if (metric > bestMetric_) {
++			bestMetric_ = metric;
++			bestPos_ = curPos_;
++		}
++
++		scanIndex_++;
++		startNextScanPosition();
++		return;
++	}
++
++	if (mode_ != Mode::Continuous || pauseState_ != Pause::Running)
++		return;
++
++	if (state_ == State::Focused) {
++		float metric = measure(buffer);
++		if (metric < 0.0f)
++			return;
++
++		LOG(SimplePipeline, Debug)
++			<< "AF track position " << curPos_ << " metric " << metric
++			<< " ref " << refMetric_;
++
++		if (metric > refMetric_)
++			refMetric_ = metric;
++
++		if (refMetric_ >= kMinFocusMetric &&
++		    metric < refMetric_ * kTrackDropRatio) {
++			if (++lowCount_ >= kTrackTriggerFrames) {
++				LOG(SimplePipeline, Info)
++					<< "AF sharpness dropped from " << refMetric_
++					<< " to " << metric << ", restarting scan";
++				requestScan();
++			}
++		} else {
++			lowCount_ = 0;
++		}
++	} else if (state_ == State::Failed) {
++		framesSinceFocus_++;
++
++		/*
++		 * Repeating the same scan every couple of seconds makes the
++		 * VCM hunt continuously in dim or flat scenes that have no
++		 * usable sharpness peak. Evaluate only every third frame,
++		 * restart promptly when brightness or contrast changes, and
++		 * otherwise back off retries to keep the lens quiet.
++		 */
++		if (framesSinceFocus_ % 3 != 0)
++			return;
++
++		float mean = 0.0f;
++		float metric = measure(buffer, &mean);
++		if (metric < 0.0f)
++			return;
++
++		/*
++		 * Capture the brightness baseline after the lens has settled
++		 * at the final position, rather than trusting the pre-scan
++		 * mean which may still include exposure convergence drift.
++		 */
++		if (!failedBaselineValid_) {
++			anchorMean_ = mean;
++			failedBaselineValid_ = true;
++			return;
++		}
++
++		float meanTolerance = std::max(kMinSceneMeanChange,
++					       anchorMean_ * kSceneMeanChangeRatio);
++		bool brightnessChanged = std::abs(mean - anchorMean_) > meanTolerance;
++		bool contrastIncreased = metric > bestMetric_ * kSceneMetricRiseRatio;
++
++		if (brightnessChanged || contrastIncreased) {
++			if (++sceneChangeCount_ >= kSceneChangeFrames) {
++				LOG(SimplePipeline, Info)
++					<< "AF retry: scene changed (mean "
++					<< mean << " vs " << anchorMean_
++					<< ", metric " << metric << ")";
++				failedScans_ = 0;
++				sceneChangeCount_ = 0;
++				requestScan();
++			}
++			return;
++		}
++		sceneChangeCount_ = 0;
++
++		if (failedScans_ >= kMaxFailedScans)
++			return;
++
++		unsigned int shift = std::min(failedScans_ > 0 ? failedScans_ - 1 : 0, 4u);
++		unsigned int retryFrames = std::min(kRetryFrames << shift,
++						    kMaxRetryFrames);
++		if (framesSinceFocus_ >= retryFrames) {
++			LOG(SimplePipeline, Debug)
++				<< "AF retry after " << retryFrames << " frames, failure "
++				<< failedScans_;
++			requestScan();
++		}
++	}
++}
++
++void SimpleAf::fillMetadata(Request *request) const
++{
++	if (!lens_)
++		return;
++
++	ControlList &metadata = request->_d()->metadata();
++	metadata.set(controls::AfState, static_cast<int32_t>(state_));
++	metadata.set(controls::AfPauseState, static_cast<int32_t>(pauseState_));
++	metadata.set(controls::LensPosition, codeToDioptre(curPos_));
++}
++
+ } /* namespace */
+ 
+ class SimpleCameraData : public Camera::Private
+@@ -359,7 +1313,9 @@ public:
+ 
+ 	std::unique_ptr<Converter> converter_;
+ 	std::unique_ptr<SoftwareIsp> swIsp_;
++	std::unique_ptr<SimpleAf> af_;
+ 	SimpleFrames frameInfo_;
++	bool stopping_ = false;
+ 
+ private:
+ 	void tryPipeline(unsigned int code, const Size &size);
+@@ -629,6 +1585,24 @@ int SimpleCameraData::init()
+ 		}
+ 	}
+ 
++	/*
++	 * Set up contrast autofocus if the sensor has an ancillary lens
++	 * controller. The AF controls are merged after the IPA has populated
++	 * the camera controls.
++	 */
++	if (sensor_->focusLens()) {
++		af_ = std::make_unique<SimpleAf>(sensor_->focusLens());
++		if (af_->isValid()) {
++			ControlInfoMap::Map ctrlMap;
++			for (const auto &[id, info] : controlInfo_)
++				ctrlMap[id] = info;
++			af_->addControls(ctrlMap);
++			controlInfo_ = ControlInfoMap(std::move(ctrlMap), controls::controls);
++		} else {
++			af_.reset();
++		}
++	}
++
+ 	video_ = pipe->video(entities_.back().entity);
+ 	ASSERT(video_);
+ 
+@@ -877,6 +1851,9 @@ int SimpleCameraData::setupFormats(V4L2SubdeviceFormat *format,
+ 
+ void SimpleCameraData::imageBufferReady(FrameBuffer *buffer)
+ {
++	if (stopping_)
++		return;
++
+ 	SimplePipelineHandler *pipe = SimpleCameraData::pipe();
+ 
+ 	/*
+@@ -977,10 +1954,27 @@ void SimpleCameraData::imageBufferReady(FrameBuffer *buffer)
+ 
+ void SimpleCameraData::clearIncompleteRequests()
+ {
+-	while (!conversionQueue_.empty()) {
+-		pipe()->cancelRequest(conversionQueue_.front().request);
+-		conversionQueue_.pop();
++	/*
++	 * Snapshot all pending requests in submission order. Requests that
++	 * have already been handed to the converter or Software ISP are no
++	 * longer in conversionQueue_, but are still tracked in queuedRequests_.
++	 */
++	std::vector<Request *> pending;
++	for (Request *request : queuedRequests_) {
++		if (request->status() == Request::RequestPending)
++			pending.push_back(request);
+ 	}
++
++	/*
++	 * Drop the pipeline bookkeeping before cancelling the requests so
++	 * no buffer completion callback can access stale state.
++	 */
++	frameInfo_.clear();
++	while (!conversionQueue_.empty())
++		conversionQueue_.pop();
++
++	for (Request *request : pending)
++		pipe()->cancelRequest(request);
+ }
+ 
+ void SimpleCameraData::tryCompleteRequest(Request *request)
+@@ -998,11 +1992,16 @@ void SimpleCameraData::tryCompleteRequest(Request *request)
+ 		return;
+ 
+ 	frameInfo_.destroy(info->frame);
++	if (af_)
++		af_->fillMetadata(request);
+ 	pipe()->completeRequest(request);
+ }
+ 
+ void SimpleCameraData::conversionInputDone(FrameBuffer *buffer)
+ {
++	if (stopping_)
++		return;
++
+ 	if (rawStream_) {
+ 		/* Complete the input buffer as with raw-only processing. */
+ 		Request *request = buffer->request();
+@@ -1016,22 +2015,33 @@ void SimpleCameraData::conversionInputDone(FrameBuffer *buffer)
+ 
+ void SimpleCameraData::conversionOutputDone(FrameBuffer *buffer)
+ {
++	if (stopping_)
++		return;
++
+ 	SimplePipelineHandler *pipe = SimpleCameraData::pipe();
+ 
+-	/* Complete the buffer and the request. */
++	/* Update autofocus statistics and complete the buffer. */
+ 	Request *request = buffer->request();
++	if (af_)
++		af_->processFrame(buffer);
+ 	if (pipe->completeBuffer(request, buffer))
+ 		tryCompleteRequest(request);
+ }
+ 
+ void SimpleCameraData::ispStatsReady(uint32_t frame, uint32_t bufferId)
+ {
++	if (stopping_)
++		return;
++
+ 	swIsp_->processStats(frame, bufferId,
+ 			     delayedCtrls_->get(frame));
+ }
+ 
+ void SimpleCameraData::metadataReady(uint32_t frame, const ControlList &metadata)
+ {
++	if (stopping_)
++		return;
++
+ 	SimpleFrameInfo *info = frameInfo_.find(frame);
+ 	if (!info)
+ 		return;
+@@ -1043,6 +2053,9 @@ void SimpleCameraData::metadataReady(uint32_t frame, const ControlList &metadata
+ 
+ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ {
++	if (stopping_)
++		return;
++
+ 	delayedCtrls_->push(sensorControls);
+ 	/*
+ 	 * Directly apply controls now if there is no frameStart signal.
+@@ -1591,6 +2604,13 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 			data->rawStream_ = &data->streams_[i];
+ 	}
+ 
++	if (data->af_) {
++		const StreamConfiguration *afCfg = outputCfgs.size() == 1
++							  ? &outputCfgs[0].get()
++							  : nullptr;
++		data->af_->configure(afCfg);
++	}
++
+ 	if (outputCfgs.empty())
+ 		return 0;
+ 
+@@ -1627,7 +2647,7 @@ int SimplePipelineHandler::exportFrameBuffers(Camera *camera, Stream *stream,
+ 		return data->video_->exportBuffers(count, buffers);
+ }
+ 
+-int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlList *controls)
++int SimplePipelineHandler::start(Camera *camera, const ControlList *controls)
+ {
+ 	SimpleCameraData *data = cameraData(camera);
+ 	V4L2VideoDevice *video = data->video_;
+@@ -1642,6 +2662,10 @@ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlL
+ 		return -EBUSY;
+ 	}
+ 
++	data->stopping_ = false;
++	if (data->af_)
++		data->af_->prepareStart();
++
+ 	if (data->useConversion_ && !data->rawStream_) {
+ 		/*
+ 		 * When using the converter allocate a fixed number of internal
+@@ -1700,6 +2724,12 @@ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlL
+ 				video->queueBuffer(buffer.get());
+ 	}
+ 
++	if (data->af_) {
++		if (controls)
++			data->af_->processControls(*controls);
++		data->af_->start();
++	}
++
+ 	return 0;
+ }
+ 
+@@ -1709,6 +2739,15 @@ void SimplePipelineHandler::stopDevice(Camera *camera)
+ 	V4L2VideoDevice *video = data->video_;
+ 	V4L2Subdevice *frameStartEmitter = data->frameStartEmitter_;
+ 
++	/*
++	 * Prevent asynchronous converter/Software ISP and video callbacks
++	 * from touching request queues or frame state while the pipeline is
++	 * being torn down. All pending requests are cancelled below.
++	 */
++	data->stopping_ = true;
++	if (data->af_)
++		data->af_->stop();
++
+ 	if (frameStartEmitter) {
+ 		frameStartEmitter->setFrameStartEnabled(false);
+ 		frameStartEmitter->frameStart.disconnect(data->delayedCtrls_.get(),
+@@ -1739,6 +2778,9 @@ int SimplePipelineHandler::queueRequestDevice(Camera *camera, Request *request)
+ 	SimpleCameraData *data = cameraData(camera);
+ 	int ret;
+ 
++	if (data->af_)
++		data->af_->processControls(request->controls());
++
+ 	std::map<const Stream *, FrameBuffer *> buffers;
+ 	bool metadataRequired = false;
+ 

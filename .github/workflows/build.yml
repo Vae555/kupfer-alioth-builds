@@ -101,12 +101,15 @@ jobs:
           LINUX="/home/runner/.cache/kupfer/packages/aarch64/linux"
           DEVICE="/home/runner/.cache/kupfer/packages/aarch64/device"
           FIRMWARE="/home/runner/.cache/kupfer/packages/aarch64/firmware"
+          MAIN="/home/runner/.cache/kupfer/packages/aarch64/main"
           rm -f "$DEST"/linux-sm8250*.pkg.tar.*
           rm -f "$DEST"/device-sm8250-xiaomi-alioth*.pkg.tar.*
           rm -f "$DEST"/firmware-sm8250-xiaomi-alioth*.pkg.tar.*
+          rm -f "$DEST"/libcamera-alioth*.pkg.tar.*
           cp "$LINUX"/linux-sm8250*.pkg.tar.* "$DEST"/
           cp "$DEVICE"/device-sm8250-xiaomi-alioth*.pkg.tar.* "$DEST"/
           cp "$FIRMWARE"/firmware-sm8250-xiaomi-alioth*.pkg.tar.* "$DEST"/
+          cp "$MAIN"/libcamera-alioth*.pkg.tar.* "$DEST"/
           sudo apt-get update && sudo apt-get install -y pacman-package-manager libarchive-tools
           cd "$DEST"
           repo-add "${REPO_NAME}.db.tar.gz" *.pkg.tar.*

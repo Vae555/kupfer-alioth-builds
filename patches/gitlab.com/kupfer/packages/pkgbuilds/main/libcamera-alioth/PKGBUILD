@@ -1,0 +1,105 @@
+_mode=cross
+pkgbase=libcamera-alioth
+pkgname=libcamera-alioth
+pkgver=0.7.2
+pkgrel=0
+pkgdesc="libcamera with Xiaomi POCO F3 / Redmi K40 (alioth) camera sensor support"
+arch=(aarch64)
+_arches=specific
+url="https://libcamera.org/"
+license=(
+    Apache-2.0
+    BSD-2-Clause
+    CC-BY-SA-4.0
+    CC0-1.0
+    'GPL-2.0-only WITH Linux-syscall-note'
+    GPL-2.0-or-later
+    LGPL-2.1-or-later
+    'GPL-2.0-or-later WITH Linux-syscall-note OR BSD-3-Clause'
+    'GPL-2.0-or-later WITH Linux-syscall-note OR MIT'
+)
+_url=https://git.libcamera.org/libcamera/libcamera.git
+makedepends=(
+    git
+    gnutls
+    libdrm
+    libelf
+    libglvnd
+    libpisp
+    libunwind
+    libyaml
+    libyuv
+    meson
+    ninja
+    python-jinja
+    python-yaml
+    python-ply
+    systemd
+)
+depends=(
+    glibc
+    gnutls
+    libelf
+    libgcc
+    libglvnd
+    libpisp
+    libstdc++
+    libunwind
+    libyaml
+    libyuv
+    sh
+    systemd-libs libudev.so
+)
+provides=("libcamera=$pkgver" "libcamera-ipa=$pkgver" libcamera.so libcamera-base.so)
+conflicts=(libcamera libcamera-ipa)
+replaces=(libcamera libcamera-ipa)
+options=(!strip)
+source=(
+    "git+$_url#tag=v$pkgver"
+    "0001-libcamera-add-imx355-imx582-s5k5e9-s5k3t2-sensor-support.patch"
+    "0002-libcamera-simple-fix-stop-race-and-add-contrast-af.patch"
+)
+sha256sums=(
+    SKIP
+    SKIP
+    SKIP
+)
+
+prepare() {
+    cd libcamera
+    patch -Np1 -i ../0001-libcamera-add-imx355-imx582-s5k5e9-s5k3t2-sensor-support.patch
+    patch -Np1 -i ../0002-libcamera-simple-fix-stop-race-and-add-contrast-af.patch
+
+    # add version, so that utils/gen-version.sh may rely on it
+    printf '%s\n' "$pkgver" > .tarball-version
+}
+
+build() {
+    cd "$srcdir"
+    meson setup build libcamera \
+        --prefix=/usr \
+        --buildtype=release \
+        -Dlibexecdir=lib \
+        -Dwerror=false \
+        -Ddocumentation=disabled \
+        -Dgstreamer=disabled \
+        -Dcam=disabled \
+        -Dqcam=disabled \
+        -Dlc-compliance=disabled \
+        -Dpycamera=disabled \
+        -Dpipelines=all \
+        -Dipas=simple \
+        -Dtest=false \
+        -Dtracing=disabled \
+        -Dv4l2=enabled
+    meson compile -C build
+}
+
+package() {
+    cd "$srcdir"
+    meson install -C build --destdir "$pkgdir"
+    # libcamera-tools owns this utility; keep the two packages co-installable
+    rm -f "$pkgdir/usr/bin/libcamera-bug-report"
+    install -vDm 644 libcamera/LICENSES/{BSD-2-Clause,BSD-3-Clause,Linux-syscall-note,MIT}.txt \
+        -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

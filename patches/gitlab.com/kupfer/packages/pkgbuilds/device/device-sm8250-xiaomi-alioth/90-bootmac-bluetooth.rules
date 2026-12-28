@@ -1,0 +1,4 @@
+# alioth: mask /usr/lib/udev/rules.d/90-bootmac-bluetooth.rules.
+# hci0 is added before QCA firmware setup completes; running btmgmt in a udev
+# RUN worker then blocks the device event for ~3 minutes.  bootmac-bluetooth.service
+# handles this after bluetooth.service and waits for the mgmt index instead.

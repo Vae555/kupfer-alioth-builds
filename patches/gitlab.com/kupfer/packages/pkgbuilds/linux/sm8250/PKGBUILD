@@ -3,7 +3,7 @@ _kernelname=sm8250
 pkgbase="linux-$_kernelname"
 _desc="Mainline kernel fork for SM8250"
 pkgver=7.3.0dev
-pkgrel=0
+pkgrel=1
 _arches=specific
 arch=(aarch64)
 license=(GPL2)
@@ -24,7 +24,7 @@ _config_commit="fef537b30e81c05cd226ca6b13ca3c888c361240"
 source=(
     "linux-${_commit}.tar.gz::${url}/-/archive/${_commit}/linux-${_commit}.tar.gz"
     "sm8250.config::https://github.com/nasaarmas/pmaports-alioth/raw/${_config_commit}/linux-postmarketos-qcom-sm8250-alioth/config-postmarketos-qcom-sm8250-alioth.aarch64"
-    0001-Added-POCO-F3-dts-panel-and-touchscreen-drivers.patch
+    0001-Added-POCO-F3-dts-panel-i2c-and-touchscreen-drivers.patch
     60-linux.hook
     90-linux.hook
     extra_config
@@ -64,7 +64,17 @@ prepare() {
 
     cp "$srcdir"/sm8250.config .config
     cat ../extra_config >>.config
-    sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=""/' .config
+    make olddefconfig
+    ./scripts/config --disable LOCALVERSION_AUTO \
+        --module CHARGER_QCOM_SMB2 \
+        --enable DEVFREQ_THERMAL \
+        --module INPUT_AW8695_HAPTICS \
+        --module CRYPTO_USER \
+        --module VIDEO_IMX355 \
+        --module VIDEO_DW9719 \
+        --module VIDEO_IMX582 \
+        --module VIDEO_S5K3T2 \
+        --module VIDEO_S5K5E9
     make olddefconfig
     # don't run depmod on "make install". We'll do this ourselves in packaging
     sed -i "2iexit 0" scripts/depmod.sh
