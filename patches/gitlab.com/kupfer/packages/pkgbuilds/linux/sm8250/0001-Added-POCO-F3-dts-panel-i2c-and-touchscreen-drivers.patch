@@ -1,6 +1,6 @@
-From 1491775a2fea8662530dbf150792d841048bae12 Mon Sep 17 00:00:00 2001
+From 781e97a66421267c9692b4d21764c237b9dfc868 Mon Sep 17 00:00:00 2001
 From: Vae555 <132368644+Vae555@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 17:37:31 +0800
+Date: Tue, 29 Dec 2026 11:10:28 +0000
 Subject: [PATCH] Added POCO F3 dts, panel, i2c and touchscreen drivers
 
 ---
@@ -10,9 +10,8 @@ Subject: [PATCH] Added POCO F3 dts, panel, i2c and touchscreen drivers
  .../bindings/media/i2c/samsung,s5k3t2.yaml    |  105 ++
  .../media/i2c/xiaomi,alioth-imx582.yaml       |  121 ++
  .../media/i2c/xiaomi,alioth-s5k5e9.yaml       |  114 ++
- .../bindings/sound/cirrus,cs35l41.yaml        |   15 +
  arch/arm64/boot/dts/qcom/Makefile             |    1 +
- .../boot/dts/qcom/sm8250-xiaomi-alioth.dts    | 1619 ++++++++++++++++
+ .../boot/dts/qcom/sm8250-xiaomi-alioth.dts    | 1613 ++++++++++++++++
  drivers/clk/clk.c                             |   28 +-
  drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c     |    5 +
  drivers/gpu/drm/panel/Kconfig                 |   10 +
@@ -31,12 +30,12 @@ Subject: [PATCH] Added POCO F3 dts, panel, i2c and touchscreen drivers
  drivers/power/supply/qcom_smbx.c              |   85 +
  drivers/usb/typec/tcpm/tcpm-mipps.h           |    3 +-
  drivers/usb/typec/tcpm/tcpm.c                 |    2 +-
- sound/soc/codecs/cs35l41-lib.c                |   33 +-
- sound/soc/codecs/cs35l41.c                    |  114 +-
  sound/soc/codecs/lpass-rx-macro.c             |    2 +
- sound/soc/qcom/qdsp6/q6afe.c                  |    3 +
- sound/soc/qcom/sm8250.c                       |   44 +-
- 32 files changed, 7940 insertions(+), 36 deletions(-)
+ sound/soc/qcom/qdsp6/q6afe-dai.c              |   29 +-
+ sound/soc/qcom/qdsp6/q6afe.c                  |    6 +
+ sound/soc/qcom/qdsp6/q6afe.h                  |    3 +
+ sound/soc/qcom/sm8250.c                       |  253 ++-
+ 31 files changed, 7944 insertions(+), 108 deletions(-)
  create mode 100644 Documentation/devicetree/bindings/display/panel/xiaomi,alioth-ams667xx01.yaml
  create mode 100644 Documentation/devicetree/bindings/input/touchscreen/focaltech,ft8756.yaml
  create mode 100644 Documentation/devicetree/bindings/media/i2c/samsung,s5k3t2.yaml
@@ -639,32 +638,6 @@ index 000000000..296fe15b0
 +        };
 +    };
 +...
-diff --git a/Documentation/devicetree/bindings/sound/cirrus,cs35l41.yaml b/Documentation/devicetree/bindings/sound/cirrus,cs35l41.yaml
-index e6cf2ebcd..2a7ce6816 100644
---- a/Documentation/devicetree/bindings/sound/cirrus,cs35l41.yaml
-+++ b/Documentation/devicetree/bindings/sound/cirrus,cs35l41.yaml
-@@ -99,6 +99,21 @@ properties:
-     minimum: 0
-     maximum: 3
- 
-+  cirrus,brownout-protection:
-+    type: boolean
-+    description:
-+      Enable the brownout protection setting in PWR_CTRL3 (bit 12).
-+
-+  cirrus,brownout-config:
-+    $ref: /schemas/types.yaml#/definitions/uint32
-+    description:
-+      Value to program into VPBR_CFG to configure brownout protection.
-+
-+  cirrus,dac-msm-config:
-+    $ref: /schemas/types.yaml#/definitions/uint32
-+    description:
-+      Value to program into DAC_MSM_CFG for board-specific DAC configuration.
-+
-   cirrus,gpio1-polarity-invert:
-     description:
-       Boolean which specifies whether the GPIO1
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
 index 119a6c64f..5a31d8996 100644
 --- a/arch/arm64/boot/dts/qcom/Makefile
@@ -679,10 +652,10 @@ index 119a6c64f..5a31d8996 100644
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8350-mtp.dtb
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dts b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dts
 new file mode 100644
-index 000000000..ddafc9cec
+index 000000000..2c7bd9cc2
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dts
-@@ -0,0 +1,1619 @@
+@@ -0,0 +1,1613 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 +/*
 + * Copyright (c) 2025 Vitalii Skorkin <nikroks@mainlining.org>
@@ -1515,9 +1488,6 @@ index 000000000..ddafc9cec
 +		cirrus,asp-sdout-hiz = <3>;
 +		cirrus,gpio2-src-select = <4>;
 +		cirrus,gpio2-output-enable;
-+		cirrus,brownout-protection;
-+		cirrus,brownout-config = <0x0200530e>;
-+		cirrus,dac-msm-config = <0x00100000>;
 +		sound-name-prefix = "RCV";
 +		#sound-dai-cells = <1>;
 +	};
@@ -1539,9 +1509,6 @@ index 000000000..ddafc9cec
 +		cirrus,asp-sdout-hiz = <3>;
 +		cirrus,gpio2-src-select = <4>;
 +		cirrus,gpio2-output-enable;
-+		cirrus,brownout-protection;
-+		cirrus,brownout-config = <0x0200530e>;
-+		cirrus,dac-msm-config = <0x00100000>;
 +		sound-name-prefix = "LCV";
 +		#sound-dai-cells = <1>;
 +	};
@@ -8271,250 +8238,6 @@ index c51fb2980..1b34f2305 100644
  					 msecs_to_jiffies(500));
  		}
  #endif
-diff --git a/sound/soc/codecs/cs35l41-lib.c b/sound/soc/codecs/cs35l41-lib.c
-index b0fa80705..a1c74568b 100644
---- a/sound/soc/codecs/cs35l41-lib.c
-+++ b/sound/soc/codecs/cs35l41-lib.c
-@@ -1276,6 +1276,17 @@ int cs35l41_global_enable(struct device *dev, struct regmap *regmap, enum cs35l4
- 		regmap_write(regmap, CS35L41_IRQ1_STATUS1, pup_pdn_mask);
- 		break;
- 	case CS35L41_INT_BOOST:
-+		/*
-+		 * Consume any PUP/PDN status left over from a previous transition,
-+		 * including a late PDN_DONE from a timed-out power-down.
-+		 */
-+		ret = regmap_write(regmap, CS35L41_IRQ1_STATUS1,
-+				   CS35L41_PUP_DONE_MASK | CS35L41_PDN_DONE_MASK);
-+		if (ret) {
-+			dev_err(dev, "CS35L41_IRQ1_STATUS1 clear failed: %d\n", ret);
-+			return ret;
-+		}
-+
- 		ret = regmap_update_bits(regmap, CS35L41_PWR_CTRL1, CS35L41_GLOBAL_EN_MASK,
- 					 enable << CS35L41_GLOBAL_EN_SHIFT);
- 		if (ret) {
-@@ -1286,11 +1297,25 @@ int cs35l41_global_enable(struct device *dev, struct regmap *regmap, enum cs35l4
- 		ret = regmap_read_poll_timeout(regmap, CS35L41_IRQ1_STATUS1,
- 					int_status, int_status & pup_pdn_mask,
- 					1000, 100000);
--		if (ret)
--			dev_err(dev, "Enable(%d) failed: %d\n", enable, ret);
-+		if (ret) {
-+			if (enable)
-+				dev_err(dev, "Enable(%d) failed: %d\n", enable, ret);
-+			else
-+				dev_dbg(dev, "Enable(0) PDN_DONE delayed: %d\n", ret);
-+		}
- 
--		/* Clear PUP/PDN status */
--		regmap_write(regmap, CS35L41_IRQ1_STATUS1, pup_pdn_mask);
-+		/* Clear both PUP/PDN status bits */
-+		regmap_write(regmap, CS35L41_IRQ1_STATUS1,
-+			     CS35L41_PUP_DONE_MASK | CS35L41_PDN_DONE_MASK);
-+
-+		/*
-+		 * PDN_DONE can arrive after the 100ms poll when the amp is powered
-+		 * down shortly after power-up. The supply/boost are disabled anyway
-+		 * and the late status bit is cleared before the next transition, so
-+		 * do not fail the DAPM power-down event.
-+		 */
-+		if (!enable)
-+			ret = 0;
- 		break;
- 	case CS35L41_EXT_BOOST:
- 	case CS35L41_EXT_BOOST_NO_VSPK_SWITCH:
-diff --git a/sound/soc/codecs/cs35l41.c b/sound/soc/codecs/cs35l41.c
-index b2a076706..54e93c755 100644
---- a/sound/soc/codecs/cs35l41.c
-+++ b/sound/soc/codecs/cs35l41.c
-@@ -13,7 +13,6 @@
- #include <linux/init.h>
- #include <linux/kernel.h>
- #include <linux/module.h>
--#include <linux/moduleparam.h>
- #include <linux/pm_runtime.h>
- #include <linux/property.h>
- #include <sound/initval.h>
-@@ -210,6 +209,33 @@ static int cs35l41_dsp_preload_ev(struct snd_soc_dapm_widget *w,
- 	}
- }
- 
-+static int cs35l41_dsp_resume(struct cs35l41_private *cs35l41)
-+{
-+	unsigned int fw_status;
-+	int ret;
-+
-+	ret = regmap_read(cs35l41->regmap, CS35L41_DSP_MBOX_2, &fw_status);
-+	if (ret < 0) {
-+		dev_err(cs35l41->dev,
-+			"Failed to read firmware status: %d\n", ret);
-+		return ret;
-+	}
-+
-+	switch (fw_status) {
-+	case CSPL_MBOX_STS_RDY_FOR_REINIT:
-+		return cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
-+						 CSPL_MBOX_CMD_REINIT);
-+	case CSPL_MBOX_STS_PAUSED:
-+	case CSPL_MBOX_STS_RUNNING:
-+		return cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
-+						 CSPL_MBOX_CMD_RESUME);
-+	default:
-+		dev_err(cs35l41->dev, "Firmware status is invalid: %u\n",
-+			fw_status);
-+		return -EINVAL;
-+	}
-+}
-+
- static int cs35l41_dsp_audio_ev(struct snd_soc_dapm_widget *w,
- 				struct snd_kcontrol *kcontrol, int event)
- {
-@@ -223,6 +249,13 @@ static int cs35l41_dsp_audio_ev(struct snd_soc_dapm_widget *w,
- 		if (!cs35l41->dsp.cs_dsp.running)
- 			return wm_adsp_event(w, kcontrol, event);
- 
-+		/*
-+		 * For INT_BOOST the amplifier is enabled in the Main AMP
-+		 * POST_PMU event, which also resumes the firmware.
-+		 */
-+		if (cs35l41->hw_cfg.bst_type == CS35L41_INT_BOOST)
-+			return 0;
-+
- 		ret = regmap_read(cs35l41->regmap, CS35L41_DSP_MBOX_2, &fw_status);
- 		if (ret < 0) {
- 			dev_err(cs35l41->dev,
-@@ -510,20 +543,57 @@ static int cs35l41_main_amp_event(struct snd_soc_dapm_widget *w,
- {
- 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
- 	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(component);
-+	enum cs35l41_boost_type bst_type = cs35l41->hw_cfg.bst_type;
- 	int ret = 0;
- 
- 	switch (event) {
- 	case SND_SOC_DAPM_PRE_PMU:
-+		if (bst_type == CS35L41_INT_BOOST)
-+			break;
-+
-+		regmap_multi_reg_write_bypassed(cs35l41->regmap,
-+						cs35l41_pup_patch,
-+						ARRAY_SIZE(cs35l41_pup_patch));
-+
-+		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap,
-+					    bst_type, 1, &cs35l41->dsp.cs_dsp);
-+		break;
-+	case SND_SOC_DAPM_POST_PMU:
-+		if (bst_type != CS35L41_INT_BOOST)
-+			break;
-+
-+		/*
-+		 * The CS35L41 requires AMP_EN to be set before GLOBAL_EN is
-+		 * asserted for PUP_DONE to complete, so enable after DAPM has
-+		 * updated PWR_CTRL2.  Resume the firmware once the amplifier
-+		 * is running, as the vendor driver does.
-+		 */
- 		regmap_multi_reg_write_bypassed(cs35l41->regmap,
- 						cs35l41_pup_patch,
- 						ARRAY_SIZE(cs35l41_pup_patch));
- 
--		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
--					    1, &cs35l41->dsp.cs_dsp);
-+		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap,
-+					    bst_type, 1, &cs35l41->dsp.cs_dsp);
-+		if (ret)
-+			break;
-+
-+		usleep_range(1000, 1100);
-+
-+		if (cs35l41->dsp.cs_dsp.running)
-+			ret = cs35l41_dsp_resume(cs35l41);
-+		break;
-+	case SND_SOC_DAPM_PRE_PMD:
-+		if (bst_type != CS35L41_INT_BOOST)
-+			break;
-+
-+		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap,
-+					    bst_type, 0, &cs35l41->dsp.cs_dsp);
- 		break;
- 	case SND_SOC_DAPM_POST_PMD:
--		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
--					    0, &cs35l41->dsp.cs_dsp);
-+		if (bst_type != CS35L41_INT_BOOST)
-+			ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap,
-+						    bst_type, 0,
-+						    &cs35l41->dsp.cs_dsp);
- 
- 		regmap_multi_reg_write_bypassed(cs35l41->regmap,
- 						cs35l41_pdn_patch,
-@@ -577,7 +647,8 @@ static const struct snd_soc_dapm_widget cs35l41_dapm_widgets[] = {
- 
- 	SND_SOC_DAPM_OUT_DRV_E("Main AMP", CS35L41_PWR_CTRL2, 0, 0, NULL, 0,
- 			       cs35l41_main_amp_event,
--			       SND_SOC_DAPM_POST_PMD |	SND_SOC_DAPM_PRE_PMU),
-+			       SND_SOC_DAPM_PRE_PMD | SND_SOC_DAPM_POST_PMD |
-+			       SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU),
- 
- 	SND_SOC_DAPM_MUX("ASP TX1 Source", SND_SOC_NOPM, 0, 0, &asp_tx1_mux),
- 	SND_SOC_DAPM_MUX("ASP TX2 Source", SND_SOC_NOPM, 0, 0, &asp_tx2_mux),
-@@ -1202,6 +1273,7 @@ static int cs35l41_get_system_name(struct cs35l41_private *cs35l41)
- int cs35l41_probe(struct cs35l41_private *cs35l41, const struct cs35l41_hw_cfg *hw_cfg)
- {
- 	u32 regid, reg_revid, i, mtl_revid, int_status, chipid_match;
-+	u32 val;
- 	int irq_pol = 0;
- 	int ret;
- 
-@@ -1351,6 +1423,26 @@ int cs35l41_probe(struct cs35l41_private *cs35l41, const struct cs35l41_hw_cfg *
- 		goto err_pm;
- 	}
- 
-+	/* Optional board-specific brownout and DAC initialization */
-+	if (device_property_read_bool(cs35l41->dev, "cirrus,brownout-protection")) {
-+		ret = regmap_update_bits(cs35l41->regmap, CS35L41_PWR_CTRL3,
-+					 0x1000, 0x1000);
-+		if (ret)
-+			goto err_pm;
-+	}
-+
-+	if (!device_property_read_u32(cs35l41->dev, "cirrus,brownout-config", &val)) {
-+		ret = regmap_write(cs35l41->regmap, CS35L41_VPBR_CFG, val);
-+		if (ret)
-+			goto err_pm;
-+	}
-+
-+	if (!device_property_read_u32(cs35l41->dev, "cirrus,dac-msm-config", &val)) {
-+		ret = regmap_write(cs35l41->regmap, CS35L41_DAC_MSM_CFG, val);
-+		if (ret)
-+			goto err_pm;
-+	}
-+
- 	pm_runtime_put_autosuspend(cs35l41->dev);
- 
- 	dev_info(cs35l41->dev, "Cirrus Logic CS35L41 (%x), Revision: %02X\n",
-@@ -1404,6 +1496,14 @@ static int cs35l41_runtime_suspend(struct device *dev)
- 	if (!cs35l41->dsp.preloaded || !cs35l41->dsp.cs_dsp.running)
- 		return 0;
- 
-+	/*
-+	 * nosync: the threaded handler's first act is to resume the device, so
-+	 * waiting for it to drain here would deadlock against the suspend it is
-+	 * waiting on -- and an interrupt in exactly this window is the case
-+	 * being suppressed, not a rare one.
-+	 */
-+	disable_irq_nosync(cs35l41->irq);
-+
- 	wm_adsp_hibernate(&cs35l41->dsp, true);
- 	cs35l41_enter_hibernate(dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type);
- 
-@@ -1425,7 +1525,9 @@ static int cs35l41_runtime_resume(struct device *dev)
- 
- 	regcache_cache_only(cs35l41->regmap, false);
- 
-+	/* Only once the part is back up, so INTB has been released */
- 	ret = cs35l41_exit_hibernate(cs35l41->dev, cs35l41->regmap);
-+	enable_irq(cs35l41->irq);
- 	if (ret)
- 		return ret;
- 
 diff --git a/sound/soc/codecs/lpass-rx-macro.c b/sound/soc/codecs/lpass-rx-macro.c
 index 282a6aaa9..45d8d51e5 100644
 --- a/sound/soc/codecs/lpass-rx-macro.c
@@ -8528,8 +8251,56 @@ index 282a6aaa9..45d8d51e5 100644
  	struct regmap_config *reg_config __free(kfree) = kmemdup(&rx_regmap_config,
  								 sizeof(*reg_config),
  								 GFP_KERNEL);
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+index 920345609..d066634db 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -278,6 +278,9 @@ static int q6tdm_hw_params(struct snd_pcm_substream *substream,
+ 	tdm->data_align_type = dai_data->priv[dai->id].data_align;
+ 	tdm->sync_src = dai_data->priv[dai->id].sync_src;
+ 	tdm->sync_mode = dai_data->priv[dai->id].sync_mode;
++	tdm->data_out_enable = dai_data->priv[dai->id].data_out_enable;
++	tdm->invert_sync = dai_data->priv[dai->id].invert_sync;
++	tdm->data_delay = dai_data->priv[dai->id].data_delay;
+ 
+ 	return 0;
+ }
+@@ -422,10 +425,30 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+ 			return rc;
+ 		}
+ 		break;
+-	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
+-		q6afe_tdm_port_prepare(dai_data->port[dai->id],
+-					&dai_data->port_config[dai->id].tdm);
++	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7: {
++		struct q6afe_tdm_cfg *t = &dai_data->port_config[dai->id].tdm;
++
++		/*
++		 * The ADSP answers a bad TDM parameter with one undifferentiated
++		 * ADSP_EBADPARAM on AFE_PORT_CMD_SET_PARAM_V2, so the only way to
++		 * tell which field it disliked is to see what was sent. Enable
++		 * with: echo 'file q6afe-dai.c +p' > \
++		 *   /sys/kernel/debug/dynamic_debug/control
++		 */
++		dev_dbg(dai->dev,
++			"TDM port %d: %u ch, %u Hz, %u bit, fmt %u, sync mode %u src %u, %u slots of %u, mask 0x%x, data_out %u, invert_sync %u, delay %u, align %u, chmap %u %u %u %u %u %u %u %u\n",
++			dai->id, t->num_channels, t->sample_rate, t->bit_width,
++			t->data_format, t->sync_mode, t->sync_src,
++			t->nslots_per_frame, t->slot_width, t->slot_mask,
++			t->data_out_enable, t->invert_sync, t->data_delay,
++			t->data_align_type,
++			t->ch_mapping[0], t->ch_mapping[1], t->ch_mapping[2],
++			t->ch_mapping[3], t->ch_mapping[4], t->ch_mapping[5],
++			t->ch_mapping[6], t->ch_mapping[7]);
++
++		q6afe_tdm_port_prepare(dai_data->port[dai->id], t);
+ 		break;
++	}
+ 	case WSA_CODEC_DMA_RX_0 ... RX_CODEC_DMA_RX_7:
+ 		q6afe_cdc_dma_port_prepare(dai_data->port[dai->id],
+ 					   &dai_data->port_config[dai->id].dma_cfg);
 diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
-index 9ac51c304..935870b3c 100644
+index 9ac51c304..cb8c7d944 100644
 --- a/sound/soc/qcom/qdsp6/q6afe.c
 +++ b/sound/soc/qcom/qdsp6/q6afe.c
 @@ -1038,6 +1038,9 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
@@ -8542,91 +8313,385 @@ index 9ac51c304..935870b3c 100644
  		default:
  			dev_err(afe->dev, "Unknown cmd 0x%x\n",	res->opcode);
  			break;
+@@ -1408,6 +1411,9 @@ void q6afe_tdm_port_prepare(struct q6afe_port *port,
+ 	pcfg->tdm_cfg.sync_mode = cfg->sync_mode;
+ 	pcfg->tdm_cfg.sync_src = cfg->sync_src;
+ 	pcfg->tdm_cfg.nslots_per_frame = cfg->nslots_per_frame;
++	pcfg->tdm_cfg.ctrl_data_out_enable = cfg->data_out_enable;
++	pcfg->tdm_cfg.ctrl_invert_sync_pulse = cfg->invert_sync;
++	pcfg->tdm_cfg.ctrl_sync_data_delay = cfg->data_delay;
+ 
+ 	pcfg->tdm_cfg.slot_width = cfg->slot_width;
+ 	pcfg->tdm_cfg.slot_mask = cfg->slot_mask;
+diff --git a/sound/soc/qcom/qdsp6/q6afe.h b/sound/soc/qcom/qdsp6/q6afe.h
+index 0b8c3ec13..b566294e0 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.h
++++ b/sound/soc/qcom/qdsp6/q6afe.h
+@@ -192,6 +192,9 @@ struct q6afe_tdm_cfg {
+ 	u16	nslots_per_frame;
+ 	u16	slot_width;
+ 	u16	slot_mask;
++	u16	data_out_enable;
++	u16	invert_sync;
++	u16	data_delay;
+ 	u32	data_align_type;
+ 	u16	ch_mapping[AFE_MAX_CHAN_COUNT];
+ };
 diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
-index 33f9969bc..8f73c3d7b 100644
+index 33f9969bc..9936e3fbd 100644
 --- a/sound/soc/qcom/sm8250.c
 +++ b/sound/soc/qcom/sm8250.c
-@@ -4,7 +4,9 @@
- #include <dt-bindings/sound/qcom,q6afe.h>
- #include <linux/module.h>
- #include <linux/platform_device.h>
-+#include <linux/string.h>
- #include <sound/soc.h>
-+#include <sound/cs35l41.h>
- #include <sound/soc-dapm.h>
- #include <sound/pcm.h>
- #include <sound/pcm_params.h>
-@@ -125,6 +127,18 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+@@ -17,9 +17,27 @@
+ #include "sdw.h"
+ 
+ #define MI2S_BCLK_RATE		1536000
+-#define TDM_BCLK_RATE		12288000
+ 
+-static unsigned int tdm_slot_offset[8] = {0, 4, 8, 12, 16, 20, 24, 28};
++/*
++ * TDM framing: two 16-bit slots per frame, one per amplifier, with the frame
++ * sync active low. 16 bits because that is what the CS35L41 pair on
++ * sm8250-xiaomi-alioth is wired for, and the slot width also fixes the
++ * backend sample format -- see sm8250_be_hw_params_fixup().
++ */
++#define TDM_MAX_SLOTS		8
++#define TDM_SLOTS		2
++#define TDM_SLOT_WIDTH		16
++#define TDM_SLOT_MASK		0x3
++
++static bool sm8250_is_tdm_dai(int id)
++{
++	switch (id) {
++	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
++		return true;
++	default:
++		return false;
++	}
++}
+ 
+ struct sm8250_snd_data {
+ 	bool stream_prepared[AFE_PORT_MAX];
+@@ -58,60 +76,10 @@ static void sm8250_snd_exit(struct snd_soc_pcm_runtime *rtd)
+ 
+ }
+ 
+-static int sm8250_tdm_snd_hw_params(struct snd_pcm_substream *substream,
+-					struct snd_pcm_hw_params *params)
+-{
+-	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+-	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+-
+-	int ret = 0;
+-	int channels, slots, slot_width;
+-
+-	channels = params_channels(params);
+-	slots = 8;
+-	slot_width = 32;
+-
+-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+-	  ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0, 0x03,
+-	                  slots, slot_width);
+-	  if (ret < 0) {
+-	          dev_err(rtd->dev, "%s: failed to set tdm slot, err:%d\n",
+-	                          __func__, ret);
+-	          goto end;
+-	  }
+-
+-	  ret = snd_soc_dai_set_channel_map(cpu_dai, 0, NULL,
+-	                  channels, tdm_slot_offset);
+-	  if (ret < 0) {
+-	          dev_err(rtd->dev, "%s: failed to set channel map, err:%d\n",
+-	                          __func__, ret);
+-	          goto end;
+-	  }
+-	} else {
+-	   ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0xf, 0,
+-	                    slots, slot_width);
+-	   if (ret < 0) {
+-	      dev_err(rtd->dev, "%s: failed to set tdm slot, err:%d\n",
+-	              __func__, ret);
+-	      goto end;
+-	    }
+-
+-	   ret = snd_soc_dai_set_channel_map(cpu_dai, channels,
+-	                    tdm_slot_offset, 0, NULL);
+-	   if (ret < 0) {
+-	      dev_err(rtd->dev, "%s: failed to set channel map, err:%d\n",
+-	              __func__, ret);
+-	      goto end;
+-	   }
+-	}
+-
+-end:
+-	return ret;
+-}
+-
+ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 				     struct snd_pcm_hw_params *params)
+ {
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct snd_interval *rate = hw_param_interval(params,
+ 					SNDRV_PCM_HW_PARAM_RATE);
+ 	struct snd_interval *channels = hw_param_interval(params,
+@@ -120,11 +88,60 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 
+ 	rate->min = rate->max = 48000;
+ 	channels->min = channels->max = 2;
+-	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++
++	if (sm8250_is_tdm_dai(cpu_dai->id)) {
++		/*
++		 * A TDM frame has fixed-width slots, and the ADSP rejects
++		 * AFE_PARAM_ID_TDM_CONFIG outright (ADSP_EBADPARAM) when the
++		 * sample does not fit the slot.  The frontend happily hands us
++		 * S24_LE here while our slots are 16 bits wide, so pin the
++		 * backend format to whatever the slot width actually is.
++		 */
++		snd_mask_set_format(fmt, TDM_SLOT_WIDTH == 32 ?
++					 SNDRV_PCM_FORMAT_S32_LE :
++					 SNDRV_PCM_FORMAT_S16_LE);
++	} else {
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	}
+ 
  	return 0;
  }
  
-+static int sm8250_codec_set_sysclk(struct snd_soc_dai *codec_dai)
++/*
++ * Hand the codecs on an MI2S/TDM link the bit clock we are about to put on the
++ * wire. A codec whose PLL has to lock to SCLK cannot derive the frame clock
++ * from the sample rate, so without this it does not know what it is being
++ * fed; the CS35L41, for one, then never reaches PUP_DONE and its power-up
++ * times out with -ETIMEDOUT while the stream runs on, silently.
++ */
++static void sm8250_codec_set_bclk(struct snd_soc_pcm_runtime *rtd,
++				  unsigned int bclk)
 +{
-+	const char *name = codec_dai->component->driver->name;
++	struct snd_soc_dai *codec_dai;
++	int i, ret;
 +
-+	if (!name || strcmp(name, "cs35l41-codec"))
-+		return 0;
++	for_each_rtd_codec_dais(rtd, i, codec_dai) {
++		/*
++		 * clk_id 0 is "the bit clock" for every codec that takes one
++		 * here (CS35L41_CLKID_SCLK is 0); -ENOTSUPP just means this
++		 * codec does not need telling, which is not an error.
++		 */
++		ret = snd_soc_component_set_sysclk(codec_dai->component, 0, 0,
++						   bclk, SND_SOC_CLOCK_IN);
++		if (ret < 0 && ret != -ENOTSUPP)
++			dev_warn(codec_dai->dev,
++				 "cannot set component sysclk to %u: %d\n",
++				 bclk, ret);
 +
-+	return snd_soc_component_set_sysclk(codec_dai->component,
-+					    CS35L41_CLKID_SCLK, 0,
-+					    TDM_BCLK_RATE, SND_SOC_CLOCK_IN);
++		ret = snd_soc_dai_set_sysclk(codec_dai, 0, bclk,
++					     SND_SOC_CLOCK_IN);
++		if (ret < 0 && ret != -ENOTSUPP)
++			dev_warn(codec_dai->dev,
++				 "cannot set DAI sysclk to %u: %d\n",
++				 bclk, ret);
++	}
 +}
 +
  static int sm8250_snd_startup(struct snd_pcm_substream *substream)
  {
  	unsigned int fmt = SND_SOC_DAIFMT_BP_FP;
-@@ -191,11 +205,24 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+@@ -132,7 +149,8 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+-	int ret,j;
++	unsigned int bclk;
++	int i;
  
- 		for_each_rtd_codec_dais(rtd, j, codec_dai) {
- 			ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+ 	switch (cpu_dai->id) {
+ 	case PRIMARY_MI2S_RX:
+@@ -142,6 +160,7 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, MI2S_BCLK_RATE);
+ 		break;
+ 	case SECONDARY_MI2S_RX:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+@@ -150,6 +169,7 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, MI2S_BCLK_RATE);
+ 		break;
+ 	case TERTIARY_MI2S_RX:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+@@ -158,6 +178,7 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, MI2S_BCLK_RATE);
+ 		break;
+ 	case QUINARY_MI2S_RX:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+@@ -166,6 +187,7 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, MI2S_BCLK_RATE);
+ 		break;
+ 	case LPI_MI2S_RX_0:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+@@ -174,6 +196,7 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, MI2S_BCLK_RATE);
+ 		break;
+ 	case LPI_MI2S_TX_3:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+@@ -182,36 +205,41 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_CAPTURE);
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, MI2S_BCLK_RATE);
+ 		break;
+ 	case TERTIARY_TDM_RX_0:
+-		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_DSP_A;
++		/*
++		 * DSP_A because qcom,tdm-data-delay is 1 -- data starts one
++		 * bit clock after the frame sync -- and NB_IF because
++		 * qcom,tdm-invert-sync is 1, so the pulse the codec has to
++		 * frame on is active low.
++		 */
++		codec_dai_fmt |= SND_SOC_DAIFMT_DSP_A | SND_SOC_DAIFMT_NB_IF;
++		bclk = TDM_SLOTS * TDM_SLOT_WIDTH * 48000;
+ 		snd_soc_dai_set_sysclk(cpu_dai,
+ 			Q6AFE_LPASS_CLK_ID_TER_TDM_IBIT,
+-			TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+-
+-		for_each_rtd_codec_dais(rtd, j, codec_dai) {
+-			ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
 -			snd_soc_dai_set_sysclk(codec_dai, 0, TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
- 			if (ret < 0) {
- 				dev_err(rtd->dev, "TDM fmt err:%d\n", ret);
- 				return ret;
- 			}
-+
-+			ret = snd_soc_dai_set_sysclk(codec_dai, 0,
-+						     TDM_BCLK_RATE,
-+						     SNDRV_PCM_STREAM_PLAYBACK);
-+			if (ret < 0) {
-+				dev_err(rtd->dev, "TDM DAI sysclk err:%d\n", ret);
-+				return ret;
-+			}
-+
-+			ret = sm8250_codec_set_sysclk(codec_dai);
-+			if (ret < 0) {
-+				dev_err(rtd->dev, "TDM codec sysclk err:%d\n", ret);
-+				return ret;
-+			}
- 		}
+-			if (ret < 0) {
+-				dev_err(rtd->dev, "TDM fmt err:%d\n", ret);
+-				return ret;
+-			}
+-		}
++			bclk, SNDRV_PCM_STREAM_PLAYBACK);
++		snd_soc_dai_set_fmt(cpu_dai, fmt);
++		/*
++		 * Every codec on the bus, not just the first: a TDM link is
++		 * shared, and a second amplifier left at its reset default
++		 * frames on the wrong edge and reads a slot that is not
++		 * where its channel is.
++		 */
++		for_each_rtd_codec_dais(rtd, i, codec_dai)
++			snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, bclk);
  		break;
  	case PRIMARY_TDM_RX_0:
-@@ -206,11 +233,24 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
- 
- 		for_each_rtd_codec_dais(rtd, j, codec_dai) {
- 			ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+-		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_DSP_A;
++		codec_dai_fmt |= SND_SOC_DAIFMT_DSP_A | SND_SOC_DAIFMT_NB_IF;
++		bclk = TDM_SLOTS * TDM_SLOT_WIDTH * 48000;
+ 		snd_soc_dai_set_sysclk(cpu_dai,
+-			Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT                           ,
+-			TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+-
+-		for_each_rtd_codec_dais(rtd, j, codec_dai) {
+-			ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
 -			snd_soc_dai_set_sysclk(codec_dai, 0, TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
- 			if (ret < 0) {
- 				dev_err(rtd->dev, "TDM fmt err:%d\n", ret);
- 				return ret;
- 			}
-+
-+			ret = snd_soc_dai_set_sysclk(codec_dai, 0,
-+						     TDM_BCLK_RATE,
-+						     SNDRV_PCM_STREAM_PLAYBACK);
-+			if (ret < 0) {
-+				dev_err(rtd->dev, "TDM DAI sysclk err:%d\n", ret);
-+				return ret;
-+			}
-+
-+			ret = sm8250_codec_set_sysclk(codec_dai);
-+			if (ret < 0) {
-+				dev_err(rtd->dev, "TDM codec sysclk err:%d\n", ret);
-+				return ret;
-+			}
- 		}
+-			if (ret < 0) {
+-				dev_err(rtd->dev, "TDM fmt err:%d\n", ret);
+-				return ret;
+-			}
+-		}
++			Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT,
++			bclk, SNDRV_PCM_STREAM_PLAYBACK);
++		snd_soc_dai_set_fmt(cpu_dai, fmt);
++		for_each_rtd_codec_dais(rtd, i, codec_dai)
++			snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		sm8250_codec_set_bclk(rtd, bclk);
  		break;
  
+ 	default:
+@@ -221,15 +249,78 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 	return qcom_snd_sdw_startup(substream);
+ }
+ 
++/*
++ * A TDM backend needs its framing spelled out per stream, and nothing else
++ * does it: q6tdm_set_tdm_slot() is the only writer of nslots_per_frame and
++ * slot_width, so without the calls below q6afe hands the ADSP a port config
++ * of zero slots of zero bits and the ADSP refuses the port:
++ *
++ *   qcom-q6afe: AFE enable for port 0x9020 failed -22
++ *   q6afe-dai: ASoC error (-22): at snd_soc_dai_prepare() on TERTIARY_TDM_RX_0
++ */
+ static int sm8250_snd_hw_params(struct snd_pcm_substream *substream,
+ 				struct snd_pcm_hw_params *params)
+ {
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	/*
++	 * The CPU dai's channel map is a byte offset into the TDM frame, not a
++	 * slot index: q6tdm_set_channel_map() copies these straight into the
++	 * slot-mapping parameter the ADSP gets, and downstream msm kernels fill
++	 * that table with { 0, 4, 8, 12, ... } for 32-bit slots. An offset that
++	 * does not land on a slot boundary is rejected outright --
++	 * AFE_PORT_CMD_SET_PARAM_V2 comes back ADSP_EBADPARAM and the port
++	 * never starts. The codecs below get slot *indices* instead, because
++	 * that is what cs35l41_set_channels() writes into SP_FRAME_RX_SLOT.
++	 */
++	unsigned int slot_offset[TDM_MAX_SLOTS];
++	struct snd_soc_dai *codec_dai;
++	unsigned int rx_slot;
++	int i, ret;
++
++	if (!sm8250_is_tdm_dai(cpu_dai->id))
++		return 0;
++
++	for (i = 0; i < TDM_MAX_SLOTS; i++)
++		slot_offset[i] = i * (TDM_SLOT_WIDTH / 8);
++
++	ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0, TDM_SLOT_MASK,
++				       TDM_SLOTS, TDM_SLOT_WIDTH);
++	if (ret) {
++		dev_err(rtd->dev, "cannot set cpu TDM slots: %d\n", ret);
++		return ret;
++	}
+ 
+-	switch (cpu_dai->id) {
+-	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
+-		return sm8250_tdm_snd_hw_params(substream, params);
++	ret = snd_soc_dai_set_channel_map(cpu_dai, 0, NULL, 2, slot_offset);
++	if (ret) {
++		dev_err(rtd->dev, "cannot set cpu channel map: %d\n", ret);
++		return ret;
++	}
++
++	/*
++	 * One slot per codec in dai-link order, so two amplifiers sharing the
++	 * bus play different channels instead of both reading slot 0.
++	 */
++	for_each_rtd_codec_dais(rtd, i, codec_dai) {
++		if (i >= 2)
++			break;
++
++		ret = snd_soc_dai_set_tdm_slot(codec_dai, 0, TDM_SLOT_MASK,
++					       TDM_SLOTS, TDM_SLOT_WIDTH);
++		if (ret && ret != -ENOTSUPP) {
++			dev_err(rtd->dev, "cannot set %s TDM slots: %d\n",
++				codec_dai->name, ret);
++			return ret;
++		}
++
++		rx_slot = i;
++		ret = snd_soc_dai_set_channel_map(codec_dai, 0, NULL,
++						  1, &rx_slot);
++		if (ret && ret != -ENOTSUPP) {
++			dev_err(rtd->dev, "cannot set %s channel map: %d\n",
++				codec_dai->name, ret);
++			return ret;
++		}
+ 	}
+ 
+ 	return 0;
 -- 
 2.98.0
 

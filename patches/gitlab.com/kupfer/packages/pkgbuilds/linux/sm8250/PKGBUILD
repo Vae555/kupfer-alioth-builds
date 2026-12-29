@@ -3,7 +3,7 @@ _kernelname=sm8250
 pkgbase="linux-$_kernelname"
 _desc="Mainline kernel fork for SM8250"
 pkgver=7.3.0dev
-pkgrel=1
+pkgrel=2
 _arches=specific
 arch=(aarch64)
 license=(GPL2)
@@ -65,7 +65,8 @@ prepare() {
     cp "$srcdir"/sm8250.config .config
     cat ../extra_config >>.config
     make olddefconfig
-    ./scripts/config --disable LOCALVERSION_AUTO \
+    ./scripts/config --set-str LOCALVERSION "" \
+        --disable LOCALVERSION_AUTO \
         --module CHARGER_QCOM_SMB2 \
         --enable DEVFREQ_THERMAL \
         --module INPUT_AW8695_HAPTICS \
