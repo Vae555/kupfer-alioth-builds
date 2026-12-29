@@ -2,7 +2,7 @@ _mode=cross
 _nodeps=true
 pkgname=device-sm8250-xiaomi-alioth
 pkgver=0.1
-pkgrel=1
+pkgrel=2
 _arches=specific
 arch=(aarch64)
 license=(MIT)
@@ -46,8 +46,12 @@ source=(
     bootmac-bluetooth.conf
     90-bootmac-bluetooth.rules
     rmtfs-alioth.conf
+    hexagonrpcd-sdsp.conf
+    82-hexagonrpcd-sdsp.rules
 )
 sha256sums=(
+    SKIP
+    SKIP
     SKIP
     SKIP
     SKIP
@@ -82,6 +86,8 @@ package() {
     install -Dm644 "$srcdir"/bootmac-bt.lst "$pkgdir"/etc/kupfer/systemd/bootmac-bt.lst
     install -Dm644 "$srcdir"/90-bootmac-bluetooth.rules "$pkgdir"/etc/udev/rules.d/90-bootmac-bluetooth.rules
     install -Dm644 "$srcdir"/bootmac-bluetooth.conf "$pkgdir"/etc/systemd/system/bootmac-bluetooth.service.d/10-alioth.conf
+    install -Dm644 "$srcdir"/hexagonrpcd-sdsp.conf "$pkgdir"/etc/systemd/system/hexagonrpcd-sdsp.service.d/10-alioth.conf
+    install -Dm644 "$srcdir"/82-hexagonrpcd-sdsp.rules "$pkgdir"/usr/lib/udev/rules.d/82-hexagonrpcd-sdsp.rules
     install -Dm644 "$srcdir"/sm8250.lst "$pkgdir"/etc/kupfer/systemd/sm8250.lst
     install -Dm644 "$srcdir"/plasmalogin.lst "$pkgdir"/etc/kupfer/systemd/plasmalogin.lst
     mkdir -p "$pkgdir"/etc/systemd/system

@@ -1,0 +1,7 @@
+# Start hexagonrpcd-sdsp again whenever SLPI recovers and recreates
+# /dev/fastrpc-sdsp, even if the service previously exited cleanly.
+ACTION=="remove", GOTO="hexagonrpcd_sdsp_end"
+
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"
+
+LABEL="hexagonrpcd_sdsp_end"
